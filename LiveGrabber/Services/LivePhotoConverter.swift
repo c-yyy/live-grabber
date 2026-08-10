@@ -52,6 +52,7 @@ final class LivePhotoConverter {
     /// - Returns: Live Photo 资源对
     func convert(
         videoURL: URL,
+        coverImageURL: URL? = nil,
         progress: @escaping (ConvertPhase, Double) -> Void
     ) async throws -> LivePhotoResources {
 
@@ -89,9 +90,16 @@ final class LivePhotoConverter {
             preferredTimescale: sourceDuration.timescale
         )
 
-        // Phase 1: 提取关键帧
+        // Phase 1: 封面帧（优先用编辑选中的封面，否则抽中间帧）
         progress(.extractingFrame, 0.4)
-        let keyFrame = try await extractKeyFrame(from: sourceVideoURL, at: midTime)
+        let keyFrame: CGImage
+        if let coverURL = coverImageURL,
+           let src = CGImageSourceCreateWithURL(coverURL as CFURL, nil),
+           let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+            keyFrame = cg
+        } else {
+            keyFrame = try await extractKeyFrame(from: sourceVideoURL, at: midTime)
+        }
         progress(.extractingFrame, 1.0)
 
         // Phase 2: 写入 JPEG + 元数据

@@ -1,0 +1,48 @@
+/* Settings localization - English */
+
+"settings.title" = "Settings";
+"settings.done" = "Done";
+"settings.language" = "Language";
+
+"settings.ready" = "Ready to Use";
+"settings.step1.title" = "Paste a Share Link";
+"settings.step1.detail" = "Supports major platforms — free, unlimited, no sign-in";
+"settings.step2.title" = "Tap to Parse";
+"settings.step2.detail" = "App parses in the background and extracts images & videos";
+"settings.step3.title" = "Preview & Save";
+"settings.step3.detail" = "Save images to album, or convert videos to Live Photo";
+"settings.step4.title" = "Local Video Direct";
+"settings.step4.detail" = "Pick a video from Photos / Files to make a Live Photo";
+"settings.note.local" = "Video-to-Live-Photo runs fully on-device; nothing is uploaded. Link parsing uses the app's built-in web flow — no backend required.";
+
+"settings.about" = "About";
+"settings.version" = "Version";
+"settings.platform" = "Platform";
+"settings.tech" = "Tech";
+"settings.about.desc" = "Live Grabber downloads videos without watermark and converts them to Live Photos. Conversion runs on your iPhone; link parsing uses the built-in web flow.";
+"settings.about.platforms" = "Supported: Xiaohongshu, Weibo, Bilibili, Douyin, Zhihu, Xigua, Tieba, Kuaishou, Instagram, TikTok, Facebook & more";
+"settings.about.free" = "Free · Unlimited · No login required";
+
+"settings.about.author" = "About the Author";
+"settings.author" = "Author";
+"settings.feedback" = "Feedback";
+"settings.donate" = "Support";
+"settings.donate.desc" = "Support the author to keep maintaining";
+
+"settings.email.copied" = "Feedback email copied";
+"settings.ok" = "OK";
+
+"donation.title" = "Support the Author";
+"donation.coffee" = "If this tool helped you, buy the author a coffee ☕️";
+"donation.free" = "This tool is completely free and ad-free.";
+"donation.cost" = "But servers and ongoing maintenance cost money — your support keeps it running.";
+"donation.qr.placeholder" = "Payment QR placeholder";
+"donation.qr.hint" = "Create a DonationQR imageset in Assets.xcassets\nwith your Alipay/WeChat payment QR screenshot";
+"donation.scan" = "Scan with Camera / WeChat / Alipay to donate. Funds go directly to the author — no in-app purchase, so Apple takes no cut.";
+"donation.homepage" = "Visit support page";
+"donation.overseas" = "For overseas users";
+"donation.overseas.desc" = "You may link Buy Me a Coffee / Ko-fi / PayPal.me (~5% fee). Set AppInfo.donationURL and the \"Visit support page\" button appears above.";
+
+"wechat.title" = "Author's WeChat";
+"wechat.scan" = "Scan to add the author on WeChat";
+"wechat.hint" = "Use WeChat's scan feature to add the author as a friend.";

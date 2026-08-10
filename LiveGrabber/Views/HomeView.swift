@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct HomeView: View {
     @EnvironmentObject var appState: AppState
@@ -29,14 +30,26 @@ struct HomeView: View {
                     historySection
                 }
             }
+            .onAppear { viewModel.checkClipboardOnAppear() }
             .keyboardDoneToolbar()
             .navigationDestination(isPresented: $viewModel.showProcess) {
                 if let link = viewModel.processLink {
-                    ProcessView(link: link, localVideoURL: nil)
+                    ProcessView(link: link, localVideoURL: nil, coverImageURL: viewModel.processCoverURL)
                         .environmentObject(appState)
                 } else if let url = viewModel.processLocalURL {
-                    ProcessView(link: nil, localVideoURL: url)
+                    ProcessView(link: nil, localVideoURL: url, coverImageURL: viewModel.processCoverURL)
                         .environmentObject(appState)
+                }
+            }
+            .fullScreenCover(isPresented: $viewModel.showEditor) {
+                if let url = viewModel.editorLocalURL {
+                    VideoDrawerView(source: .local(url)) { localURL, coverURL in
+                        viewModel.processLocalURL = localURL
+                        viewModel.processCoverURL = coverURL
+                        viewModel.showEditor = false
+                        viewModel.showProcess = true
+                    }
+                    .environmentObject(appState)
                 }
             }
             .sheet(isPresented: $viewModel.showPhotoPicker) {
@@ -71,6 +84,12 @@ struct HomeView: View {
                 Button("确定", role: .cancel) {}
             } message: {
                 Text(viewModel.errorMessage)
+            }
+            .alert("检测到剪贴板内容", isPresented: $viewModel.showClipboardPrompt) {
+                Button("粘贴") { viewModel.applyClipboard() }
+                Button("忽略", role: .cancel) { viewModel.dismissClipboard() }
+            } message: {
+                Text("是否将剪贴板中的内容粘贴到链接框？")
             }
         }
     }
@@ -233,17 +252,27 @@ struct HistoryRow: View {
     let item: HistoryItem
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             if let cover = item.coverURL, let url = URL(string: cover) {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().scaledToFill()
-                    default:
-                        Rectangle().fill(item.platform.color)
+                Group {
+                    if url.isFileURL {
+                        if let img = UIImage(contentsOfFile: url.path) {
+                            Image(uiImage: img).resizable().scaledToFill()
+                        } else {
+                            Rectangle().fill(item.platform.color)
+                        }
+                    } else {
+                        AsyncImage(url: url) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image.resizable().scaledToFill()
+                            default:
+                                Rectangle().fill(item.platform.color)
+                            }
+                        }
                     }
                 }
-                .frame(width: 28, height: 28)
+                .frame(width: 44, height: 44)
                 .clipped()
                 .overlay(Rectangle().stroke(.black, lineWidth: 2))
             } else {

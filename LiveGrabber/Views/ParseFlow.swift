@@ -23,7 +23,11 @@ final class ParseFlowViewModel: ObservableObject {
     @Published var selectedVideoURL: String?
     @Published var selectedVideoReferer: String?
     @Published var importedLocalURL: URL?
+    @Published var coverImageURL: URL?
     @Published var showProcess = false
+    /// 本地/远程视频编辑器的呈现状态
+    @Published var showEditor = false
+    @Published var editorSource: VideoEditSource?
 
     /// 解析超时时长（秒）：超过仍未抓到资源则视为失败，提示重试
     let timeout: TimeInterval = 30
@@ -98,9 +102,9 @@ struct WebParseFlow: View {
                         images: r.images,
                         videos: r.videos,
                         referer: r.referer,
-                        onPickVideo: { url, ref in
-                            flow.selectedVideoURL = url
-                            flow.selectedVideoReferer = ref
+                        onConvert: { localURL, coverURL in
+                            flow.importedLocalURL = localURL
+                            flow.coverImageURL = coverURL
                             flow.showProcess = true
                         },
                         onBack: { dismissFlow() }
@@ -128,35 +132,46 @@ struct WebParseFlow: View {
                     link: nil,
                     localVideoURL: nil,
                     remoteVideoURL: remote,
-                    remoteReferer: flow.selectedVideoReferer
+                    remoteReferer: flow.selectedVideoReferer,
+                    coverImageURL: flow.coverImageURL
                 )
                 .environmentObject(appState)
             } else if let local = flow.importedLocalURL {
-                ProcessView(link: nil, localVideoURL: local)
+                ProcessView(link: nil, localVideoURL: local, coverImageURL: flow.coverImageURL)
                     .environmentObject(appState)
             }
         }
-        .sheet(isPresented: $showPhotoPicker, onDismiss: {
-            // 等相册 sheet 完全关闭后再 present ProcessView，避免与 sheet 关闭竞态导致白屏
-            if flow.importedLocalURL != nil { flow.showProcess = true }
-        }) {
+        .fullScreenCover(isPresented: $flow.showEditor) {
+            if let src = flow.editorSource {
+                VideoDrawerView(source: src) { localURL, coverURL in
+                    flow.importedLocalURL = localURL
+                    flow.coverImageURL = coverURL
+                    flow.showEditor = false
+                    flow.showProcess = true
+                }
+                .environmentObject(appState)
+            }
+        }
+        .sheet(isPresented: $showPhotoPicker) {
             UIImageVideoPicker(
                 onPicked: { url in
-                    flow.importedLocalURL = url
+                    flow.editorSource = .local(url)
                     flow.selectedVideoURL = nil
+                    flow.importedLocalURL = nil
                     showPhotoPicker = false
+                    flow.showEditor = true
                 },
                 onCancel: { showPhotoPicker = false }
             )
         }
-        .sheet(isPresented: $showFilePicker, onDismiss: {
-            if flow.importedLocalURL != nil { flow.showProcess = true }
-        }) {
+        .sheet(isPresented: $showFilePicker) {
             FileVideoPicker(
                 onPicked: { url in
-                    flow.importedLocalURL = url
+                    flow.editorSource = .local(url)
                     flow.selectedVideoURL = nil
+                    flow.importedLocalURL = nil
                     showFilePicker = false
+                    flow.showEditor = true
                 },
                 onCancel: { showFilePicker = false }
             )

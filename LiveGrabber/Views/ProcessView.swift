@@ -6,6 +6,8 @@ struct ProcessView: View {
     let localVideoURL: URL?
     var remoteVideoURL: String? = nil
     var remoteReferer: String? = nil
+    /// 视频编辑后回传的封面图（优先于内部抽帧）
+    var coverImageURL: URL? = nil
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) var dismiss
 
@@ -54,6 +56,7 @@ struct ProcessView: View {
             }
         }
         .task {
+            viewModel.coverImageURL = coverImageURL
             if let remote = remoteVideoURL, !remote.isEmpty {
                 await viewModel.beginRemoteVideo(urlString: remote, referer: remoteReferer, appState: appState)
             } else {

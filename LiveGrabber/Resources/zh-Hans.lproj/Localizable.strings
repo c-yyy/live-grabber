@@ -1,0 +1,48 @@
+/* 设置页本地化 - 简体中文（默认） */
+
+"settings.title" = "设置";
+"settings.done" = "完成";
+"settings.language" = "语言";
+
+"settings.ready" = "开箱即用";
+"settings.step1.title" = "粘贴分享链接";
+"settings.step1.detail" = "支持国内外主流平台链接，免费、不限次数、无需登录";
+"settings.step2.title" = "点击解析";
+"settings.step2.detail" = "App 后台自动解析，提取图片与视频";
+"settings.step3.title" = "预览并保存";
+"settings.step3.detail" = "图片一键存相册，视频可转为 Live Photo";
+"settings.step4.title" = "本地视频直转";
+"settings.step4.detail" = "从相册 / 文件 App 选择视频，直接生成实况图";
+"settings.note.local" = "视频转 Live Photo 全程在本地完成，不会保留任何文件。";
+
+"settings.about" = "关于";
+"settings.version" = "版本";
+"settings.platform" = "平台";
+"settings.tech" = "技术";
+"settings.about.desc" = "Live Grabber 是一个无水印视频下载 + Live Photo 转换工具。视频转 Live Photo 在 iPhone 本地完成；链接解析由 App 内置网页解析流程完成。";
+"settings.about.platforms" = "已支持：小红书、微博、B站、抖音、知乎、西瓜、贴吧、快手、Instagram、TikTok、Facebook 等";
+"settings.about.free" = "免费使用 · 不限次数 · 无需登录";
+
+"settings.about.author" = "关于作者";
+"settings.author" = "作者";
+"settings.feedback" = "反馈联系";
+"settings.donate" = "小额打赏";
+"settings.donate.desc" = "支持作者继续维护";
+
+"settings.email.copied" = "已复制反馈邮箱";
+"settings.ok" = "好的";
+
+"donation.title" = "小额打赏";
+"donation.coffee" = "如果这个工具帮到了你，可以请作者喝杯咖啡 ☕️";
+"donation.free" = "本工具完全免费、无广告";
+"donation.cost" = "但服务器与日常维护成本较高，你的打赏将用于支撑持续运营。";
+"donation.qr.placeholder" = "收款二维码占位";
+"donation.qr.hint" = "在 Assets.xcassets 中新建 DonationQR\n放入你的支付宝/微信收款码截图";
+"donation.scan" = "用手机相机 / 微信 / 支付宝扫码即可打赏。资金直接到账，不经过 App 内购买，不会被 Apple 抽成。";
+"donation.homepage" = "前往支持主页";
+"donation.overseas" = "海外用户备选";
+"donation.overseas.desc" = "可放置 Buy Me a Coffee / Ko-fi / PayPal.me 等链接（约 5% 平台费），在 AppInfo.donationURL 中填写后上方显示「前往支持主页」。";
+
+"wechat.title" = "作者微信";
+"wechat.scan" = "扫码添加作者微信";
+"wechat.hint" = "用微信扫一扫，添加作者为好友。";

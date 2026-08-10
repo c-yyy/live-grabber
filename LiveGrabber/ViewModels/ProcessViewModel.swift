@@ -18,6 +18,9 @@ final class ProcessViewModel: ObservableObject {
     /// 多张实况图时用户选中的那张
     @Published var selectedLiveIndex: Int = 0
 
+    /// 视频编辑后回传的封面图（优先于内部抽帧）
+    var coverImageURL: URL?
+
     private var failedStepIndex: Int = 0
 
     // MARK: - Step States
@@ -40,7 +43,8 @@ final class ProcessViewModel: ObservableObject {
         // 本地直转（用户已自行下载好视频）
         if let localURL = localVideoURL {
             await convertAndSave(videoURL: localURL, appState: appState,
-                                 title: localURL.lastPathComponent, platform: .unknown, author: nil)
+                                 title: localURL.lastPathComponent, platform: .unknown, author: nil,
+                                 coverImageURL: coverImageURL)
             return
         }
 
@@ -83,7 +87,7 @@ final class ProcessViewModel: ObservableObject {
             progress = 0
             let localURL = try await VideoDownloadService.shared.download(urlString, headers: headers)
             progress = 1.0
-            await convertAndSave(videoURL: localURL, appState: appState, title: "视频", platform: .unknown, author: nil)
+            await convertAndSave(videoURL: localURL, appState: appState, title: "视频", platform: .unknown, author: nil, coverImageURL: coverImageURL)
         } catch let error as DownloadError {
             handleFailure(message: error.errorDescription ?? "下载失败", step: .downloading)
         } catch let error as ConverterError {
@@ -142,7 +146,7 @@ final class ProcessViewModel: ObservableObject {
                 failedStepIndex = ProcessState.converting.stepIndex
                 progress = 0
                 currentPhase = .extractingFrame
-                resources = try await converter.convert(videoURL: localVideo) { [weak self] phase, p in
+                resources = try await converter.convert(videoURL: localVideo, coverImageURL: coverImageURL) { [weak self] phase, p in
                     Task { @MainActor in
                         self?.currentPhase = phase
                         self?.progress = p
@@ -161,12 +165,13 @@ final class ProcessViewModel: ObservableObject {
             photoLibrary.cleanupLivePhotoFiles(resources: resources)
             try? FileManager.default.removeItem(at: localVideo)
 
-            appState.addHistory(HistoryItem(
-                platform: result.platform,
+            await finalizeLivePhoto(
+                resources,
+                appState: appState,
                 title: result.title.isEmpty ? "视频" : result.title,
-                author: result.author,
-                coverURL: result.coverURL
-            ))
+                platform: result.platform,
+                author: result.author
+            )
 
             state = .success
             Logger.info("全部流程完成")
@@ -191,13 +196,13 @@ final class ProcessViewModel: ObservableObject {
 
     // MARK: - 本地直转
 
-    private func convertAndSave(videoURL: URL, appState: AppState, title: String, platform: Platform, author: String?) async {
+    private func convertAndSave(videoURL: URL, appState: AppState, title: String, platform: Platform, author: String?, coverImageURL: URL? = nil) async {
         do {
             state = .converting
             failedStepIndex = ProcessState.converting.stepIndex
             progress = 0
             currentPhase = .extractingFrame
-            let resources = try await converter.convert(videoURL: videoURL) { [weak self] phase, p in
+            let resources = try await converter.convert(videoURL: videoURL, coverImageURL: coverImageURL) { [weak self] phase, p in
                 Task { @MainActor in
                     self?.currentPhase = phase
                     self?.progress = p
@@ -214,9 +219,12 @@ final class ProcessViewModel: ObservableObject {
         }
     }
 
-    /// 把转换好的 Live Photo 资源对写入相册、清理临时文件、记历史、置成功
-    private func finalizeLivePhoto(_ resources: LivePhotoResources, appState: AppState, title: String) async {
+    /// 把转换好的 Live Photo 资源对写入相册、清理临时文件、记历史（含本地缩略图）、置成功
+    private func finalizeLivePhoto(_ resources: LivePhotoResources, appState: AppState, title: String, platform: Platform = .unknown, author: String? = nil) async {
         do {
+            // 先用本地实况图静帧生成缩略图（必须在清理临时文件之前）
+            let cover = ThumbnailStore.thumbnailURL(fromImageAt: resources.imageURL)
+
             state = .saving
             failedStepIndex = ProcessState.saving.stepIndex
             progress = 0
@@ -225,7 +233,7 @@ final class ProcessViewModel: ObservableObject {
 
             photoLibrary.cleanupLivePhotoFiles(resources: resources)
 
-            appState.addHistory(HistoryItem(platform: .unknown, title: title, author: nil))
+            appState.addHistory(HistoryItem(platform: platform, title: title, author: author, coverURL: cover))
 
             state = .success
             Logger.info("Live Photo 保存完成")
