@@ -1,0 +1,353 @@
+import SwiftUI
+import WebKit
+import UIKit
+
+/// 内嵌解析网页（如 dy.kukutool.com）。
+/// 解析出结果后，扫描结果页 DOM，把所有 `<img>` 直链与 `<video>` 直链收集成列表，
+/// 回调给 App 开一个原生页面分别展示图片与视频，由用户自行选择保存 / 转 Live Photo。
+/// 视频 → Live Photo 的核心转换能力完整保留；若站点结构特殊抓不到，用户可用底部「导入视频」手动兜底。
+struct ParseWebView: View {
+    let initialURL: URL
+    let prefillLink: String?
+    /// 扫描到结果页的媒体列表时回调（图片直链 + 视频直链 + 页面 referer）
+    var onMediaParsed: ([String], [String], String?) -> Void = { _, _, _ in }
+    var onImport: () -> Void = {}
+    var onClose: () -> Void = {}
+    /// 隐藏模式：不展示工具栏，仅后台加载网页（供「后台解析、前台等待」流程使用）
+    var hidden: Bool = false
+
+    @StateObject private var store = WebViewStore()
+
+    var body: some View {
+        Group {
+            if hidden {
+                // 后台隐藏模式：只保留网页本体，不展示任何工具栏
+                WebViewRepresentable(
+                    url: initialURL,
+                    prefillLink: prefillLink,
+                    store: store,
+                    onMediaParsed: onMediaParsed
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(spacing: 0) {
+                    // 顶部工具栏
+                    HStack(spacing: 14) {
+                        Button(action: onClose) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 16, weight: .black))
+                                .foregroundColor(.black)
+                                .frame(width: 34, height: 34)
+                                .background(.white)
+                                .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                        }
+                        Spacer()
+                        iconButton(systemName: "chevron.left") { store.webView?.goBack() }
+                        iconButton(systemName: "chevron.right") { store.webView?.goForward() }
+                        iconButton(systemName: "arrow.clockwise") { store.webView?.reload() }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(BrutalistColors.yellow)
+
+                    // 网页本体
+                    WebViewRepresentable(
+                        url: initialURL,
+                        prefillLink: prefillLink,
+                        store: store,
+                        onMediaParsed: onMediaParsed
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    // 底部工具栏
+                    HStack(spacing: 12) {
+                        BrutalistButton(title: "导入视频", backgroundColor: BrutalistColors.green) {
+                            onImport()
+                        }
+                        Spacer()
+                        Text("解析后自动列出图片与视频，点选即可保存")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.black)
+                            .frame(maxWidth: 200, alignment: .trailing)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(BrutalistColors.yellow)
+                }
+            }
+        }
+        .onAppear {
+            // 兜底：把链接写入系统剪贴板，自动填充失败时用户在网页输入框长按即可一键粘贴
+            if let link = prefillLink, !link.isEmpty {
+                UIPasteboard.general.string = link
+            }
+        }
+    }
+
+    private func iconButton(systemName: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 15, weight: .black))
+                .foregroundColor(.black)
+                .frame(width: 34, height: 34)
+                .background(.white)
+                .overlay(Rectangle().stroke(.black, lineWidth: 2))
+        }
+    }
+}
+
+/// 持有 WKWebView 引用，供工具栏按钮控制前进/后退/刷新
+final class WebViewStore: ObservableObject {
+    @Published var webView: WKWebView?
+}
+
+/// 注入到网页的媒体扫描脚本：扫描结果页里的所有 <img> 与 <video> 直链，
+/// 去重后回传 App（仅在集合变化时回传一次），由原生页展示并供用户选择。
+private let mediaScanScript = """
+(function(){
+  if(window.__lgMediaInstalled) return;
+  window.__lgMediaInstalled = true;
+  function post(m){ try{ window.webkit.messageHandlers.appDebug.postMessage(m); }catch(e){} }
+  function isImg(u){
+    if(!u || u.indexOf('blob:')===0 || u.indexOf('data:')===0) return false;
+    try{ var p = new URL(u, location.href); }catch(e){ return false; }
+    var path = p.pathname.toLowerCase();
+    var ext = path.indexOf('.')>=0 ? path.split('.').pop() : '';
+    return ['jpg','jpeg','png','webp','gif','heic','avif','bmp'].indexOf(ext) >= 0
+        || /xhscdn\\.com|sns-img|sns-video/i.test(p.host);
+  }
+  function isVid(u){
+    if(!u || u.indexOf('blob:')===0 || u.indexOf('data:')===0) return false;
+    try{ var p = new URL(u, location.href); }catch(e){ return false; }
+    var path = p.pathname.toLowerCase();
+    var ext = path.indexOf('.')>=0 ? path.split('.').pop() : '';
+    return ['mp4','mov','m4v','webm'].indexOf(ext) >= 0
+        || /xhscdn\\.com|sns-video/i.test(p.host);
+  }
+  function scanDoc(doc, imgs, vids){
+    if(!doc) return;
+    var im = doc.images || [];
+    for(var i=0;i<im.length;i++){
+      var el = im[i];
+      var s = el.src || el.currentSrc || el.getAttribute('src');
+      if(!isImg(s)) continue;
+      var w = el.naturalWidth || el.width || el.clientWidth || 0;
+      if(w>0 && w<60) continue;            // 排除过小图标/UI
+      if(imgs.indexOf(s)<0) imgs.push(s);
+    }
+    var vs = doc.querySelectorAll ? doc.querySelectorAll('video') : [];
+    for(var j=0;j<vs.length;j++){
+      var v = vs[j];
+      var src = v.src || v.currentSrc
+              || (v.querySelector && v.querySelector('source') ? v.querySelector('source').src : '')
+              || '';
+      if(!isVid(src)) continue;
+      if(src.indexOf('blob:')===0) continue;
+      if(vids.indexOf(src)<0) vids.push(src);
+    }
+  }
+  function collect(){
+    var imgs = [], vids = [];
+    scanDoc(document, imgs, vids);
+    try{
+      var frames = document.querySelectorAll('iframe');
+      for(var f=0; f<frames.length; f++){
+        var d; try{ d = frames[f].contentDocument; }catch(e){ continue; }
+        if(d) scanDoc(d, imgs, vids);
+      }
+    }catch(e){}
+    return {images: imgs, videos: vids};
+  }
+  var lastSig = '';
+  function tick(){
+    var m = collect();
+    var sig = m.images.join('|') + '##' + m.videos.join('|');
+    if(sig === lastSig) return;
+    if(m.images.length === 0 && m.videos.length === 0) return;
+    lastSig = sig;
+    post('MEDIA images=' + m.images.length + ' videos=' + m.videos.length);
+    try{
+      window.webkit.messageHandlers.appCapture.postMessage({
+        type: 'media', images: m.images, videos: m.videos, referer: location.href
+      });
+    }catch(e){}
+  }
+  setInterval(tick, 700);
+  setTimeout(tick, 400);
+})();
+"""
+
+struct WebViewRepresentable: UIViewRepresentable {
+    let url: URL
+    let prefillLink: String?
+    let store: WebViewStore
+    let onMediaParsed: ([String], [String], String?) -> Void
+
+    func makeCoordinator() -> WebViewCoordinator {
+        WebViewCoordinator(onMediaParsed: onMediaParsed, prefillLink: prefillLink)
+    }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        // 注入媒体扫描脚本（documentEnd，页面脚本之后）
+        let userScript = WKUserScript(source: mediaScanScript, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
+        config.userContentController.addUserScript(userScript)
+        config.userContentController.add(context.coordinator, name: "appDebug")
+        config.userContentController.add(context.coordinator, name: "appCapture")
+        let wv = WKWebView(frame: .zero, configuration: config)
+        // 伪装成移动端 Safari，避免被站点识别成 WebView 而拦截
+        wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1"
+        wv.navigationDelegate = context.coordinator
+        wv.allowsBackForwardNavigationGestures = true
+        store.webView = wv
+        return wv
+    }
+
+    func updateUIView(_ wv: WKWebView, context: Context) {
+        if wv.url == nil {
+            wv.load(URLRequest(url: url))
+        }
+    }
+}
+
+final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    let onMediaParsed: ([String], [String], String?) -> Void
+    private var didPrefill = false
+    private let prefillLink: String?
+    /// 已回传的媒体集合签名，避免重复弹出原生页
+    private var lastSig: String?
+
+    init(onMediaParsed: @escaping ([String], [String], String?) -> Void,
+         prefillLink: String?) {
+        self.onMediaParsed = onMediaParsed
+        self.prefillLink = prefillLink
+    }
+
+    // MARK: - WKScriptMessageHandler（接收诊断 / 媒体列表）
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "appDebug" {
+            print("[ParseWebView][JS] \(message.body)")
+            return
+        }
+        if message.name == "appCapture" {
+            guard let dict = message.body as? [String: Any],
+                  let type = dict["type"] as? String, type == "media",
+                  let images = dict["images"] as? [String],
+                  let videos = dict["videos"] as? [String] else { return }
+            let referer = dict["referer"] as? String
+            let sig = images.joined(separator: "|") + "##" + videos.joined(separator: "|")
+            guard sig != lastSig else { return }
+            lastSig = sig
+            print("[ParseWebView][Media] images=\(images.count) videos=\(videos.count) referer=\(referer ?? "")")
+            DispatchQueue.main.async { [weak self] in
+                self?.onMediaParsed(images, videos, referer)
+            }
+        }
+    }
+
+    // MARK: - 自动填入并触发解析（best-effort + 诊断回传）
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
+        guard let link = prefillLink, !link.isEmpty, !didPrefill else { return }
+        didPrefill = true
+        // JSON 顶层只能是数组/字典，故把字符串包成数组再取内容，安全得到 JS 字符串字面量
+        guard let arrData = try? JSONSerialization.data(withJSONObject: [link]),
+              let arrStr = String(data: arrData, encoding: .utf8),
+              arrStr.count >= 2 else { return }
+        let jsonString = String(arrStr.dropFirst().dropLast()) // 形如 "https://..."
+
+        let js = """
+        (function(){
+          var LINK = \(jsonString);
+          function post(m){ try{ window.webkit.messageHandlers.appDebug.postMessage(m); }catch(e){} }
+          post('LINK_LEN='+(LINK?LINK.length:0));
+          function setNativeValue(element, value){
+            try{
+              var proto = Object.getPrototypeOf(element);
+              var desc = Object.getOwnPropertyDescriptor(proto,'value')
+                     || Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value')
+                     || Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value');
+              var setter = desc && desc.set;
+              if(setter){ setter.call(element, value); }
+              else { element.value = value; }
+              element.dispatchEvent(new Event('input',{bubbles:true}));
+              element.dispatchEvent(new Event('change',{bubbles:true}));
+              element.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true}));
+            }catch(e){ try{ element.value = value; element.dispatchEvent(new Event('input',{bubbles:true})); }catch(e2){} }
+          }
+          function docs(){
+            var list = [document];
+            var iframes = document.querySelectorAll('iframe');
+            var cross = 0;
+            for(var f=0; f<iframes.length; f++){
+              try { var d = iframes[f].contentDocument; if(d){ list.push(d); } else { cross++; } }
+              catch(e){ cross++; }
+            }
+            return {list:list, cross:cross, n:iframes.length};
+          }
+          function scoreInput(el){
+            var s = 0;
+            var ph = (el.placeholder||'').toLowerCase();
+            var nm = (el.name||'').toLowerCase();
+            var id = (el.id||'').toLowerCase();
+            var cls = ((el.className&&el.className.baseVal)||el.className||'').toString().toLowerCase();
+            var blob = ph+' '+nm+' '+id+' '+cls;
+            if(/链接|link|url|http|粘贴|视频|video|分享/.test(blob)) s += 5;
+            var type = (el.getAttribute('type')||'text').toLowerCase();
+            if(type==='url'||type==='text'||type==='search') s += 1;
+            if(el.tagName==='TEXTAREA') s += 1;
+            return s;
+          }
+          function candidates(){
+            var d = docs(); var out = [];
+            var sels = ['input[type="text"]','input[type="url"]','input[type="search"]','input:not([type])','textarea','[contenteditable="true"]','[contenteditable=""]'];
+            for(var di=0; di<d.list.length; di++){
+              for(var si=0; si<sels.length; si++){
+                var els = d.list[di].querySelectorAll(sels[si]);
+                for(var i=0;i<els.length;i++){ out.push(els[i]); }
+              }
+            }
+            return out;
+          }
+          function trigger(el){
+            var form = el.form || (el.closest ? el.closest('form') : null);
+            if(form){ try{ if(form.requestSubmit){ form.requestSubmit(); } else { form.submit(); } }catch(e){} post('triggered: form submit'); return; }
+            var btns = document.querySelectorAll('button');
+            for(var k=0;k<btns.length;k++){
+              var t = ((btns[k].textContent||'') + ' ' + (btns[k].getAttribute('aria-label')||'')).trim();
+              if(/解析|parse|下载|download|开始|获取|提取|去水印|go|search|submit/i.test(t)){ try{btns[k].click();}catch(e){} post('triggered: button "'+t+'"'); return; }
+            }
+            try{ el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,bubbles:true})); post('triggered: Enter key'); }catch(e){}
+          }
+          var tries = 0;
+          function attempt(){
+            tries++;
+            var cands = candidates();
+            if(cands.length === 0){
+              if(tries < 25){ setTimeout(attempt, 400); return; }
+              var d = docs();
+              post('NO_INPUT_FOUND iframeCount='+d.n+' crossOrigin='+d.cross);
+              return;
+            }
+            cands.sort(function(a,b){ return scoreInput(b)-scoreInput(a); });
+            var el = cands[0];
+            setNativeValue(el, LINK);
+            post('INPUT_FOUND tag='+el.tagName+' ph='+(el.placeholder||'')+' name='+(el.name||'')+' valueSet='+(el.value||el.textContent||'')+' candCount='+cands.length);
+            trigger(el);
+            setTimeout(function(){
+              if((el.value||'') !== LINK && (el.textContent||'') !== LINK){
+                setNativeValue(el, LINK);
+                post('RESET valueSet='+(el.value||el.textContent||''));
+                trigger(el);
+              }
+            }, 300);
+          }
+          attempt();
+        })();
+        """
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+}

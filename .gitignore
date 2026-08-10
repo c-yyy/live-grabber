@@ -1,0 +1,25 @@
+# Xcode
+build/
+DerivedData/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+xcuserdata/
+
+# Swift Package Manager
+.swiftpm/
+.build/
+Packages/
+
+# macOS
+.DS_Store
+*.swp
+*~
+
+# CocoaPods
+Pods/
+
+# WorkBuddy 内部数据（agent 记忆，非源码）
+.workbuddy/
+
+# AI 生成的图标候选稿（非 App 资源，仅用于挑选）
+generated-images/

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- 相册写入权限 -->
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>需要访问相册以保存 Live Photo</string>
+
+    <!-- 相册读取权限 -->
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>需要访问相册以读取已保存的 Live Photo</string>
+
+    <!-- 应用名称 -->
+    <key>CFBundleName</key>
+    <string>LiveGrabber</string>
+    <key>CFBundleDisplayName</key>
+    <string>Live Grabber</string>
+
+    <!-- 版本 -->
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+
+    <!-- 最低系统版本 -->
+    <key>MinimumOSVersion</key>
+    <string>16.0</string>
+
+    <!-- 界面方向 - 仅竖屏 -->
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+    </array>
+
+    <!-- 启动画面 -->
+    <key>UILaunchScreen</key>
+    <dict>
+        <key>UIColorName</key>
+        <string></string>
+    </dict>
+
+    <key>CFBundleIdentifier</key>
+    <string>com.livegrabber.app</string>
+    <key>CFBundleExecutable</key>
+    <string>$(EXECUTABLE_NAME)</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>LSRequiresIPhoneOS</key>
+    <true/>
+    <key>UIApplicationSupportsIndirectInputEvents</key>
+    <true/>
+    <key>UIRequiredDeviceCapabilities</key>
+    <array>
+        <string>armv7</string>
+    </array>
+    <key>UISupportedInterfaceOrientations~ipad</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationPortraitUpsideDown</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+</dict>
+</plist>
