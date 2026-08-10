@@ -23,3 +23,6 @@ Pods/
 
 # AI 生成的图标候选稿（非 App 资源，仅用于挑选）
 generated-images/
+
+# 图标生成脚本与临时输出目录
+generated-icons/
