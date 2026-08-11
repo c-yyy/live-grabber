@@ -9,7 +9,7 @@ import UIKit
 struct ParseWebView: View {
     let initialURL: URL
     let prefillLink: String?
-    /// 扫描到结果页的媒体列表时回调（图片直链 + 视频条目 + 页面 referer）
+    /// 扫描到结果页的媒体列表时回调（图片直链 + 视频直链 + 页面 referer）
     var onMediaParsed: ([String], [ParsedVideo], String?) -> Void = { _, _, _ in }
     var onImport: () -> Void = {}
     var onClose: () -> Void = {}
@@ -26,8 +26,7 @@ struct ParseWebView: View {
                     url: initialURL,
                     prefillLink: prefillLink,
                     store: store,
-                    onMediaParsed: onMediaParsed,
-                    hidden: true
+                    onMediaParsed: onMediaParsed
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -56,8 +55,7 @@ struct ParseWebView: View {
                         url: initialURL,
                         prefillLink: prefillLink,
                         store: store,
-                        onMediaParsed: onMediaParsed,
-                        hidden: false
+                        onMediaParsed: onMediaParsed
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -103,12 +101,9 @@ final class WebViewStore: ObservableObject {
     @Published var webView: WKWebView?
 }
 
-/// 注入到网页的媒体扫描脚本：
-/// 抖音等站点只有点击「下载 / 复制」按钮后才会生成真实直链（初始 HTML 不含具体 URL），
-/// 因此脚本会拦截 fetch / XHR / 剪贴板 / a.click / window.open，并自动点击各视频卡片的
-/// 下载 / 复制按钮来「触发」直链生成，再把抓取到的直链按清晰度标签关联到对应视频卡片，
-/// 结构化回传 App（集合变化时才回传），由原生页展示并供用户选择。
-private let mediaScanScript = #"""
+/// 注入到网页的媒体扫描脚本：扫描结果页里的所有 <img> 与 <video> 直链，
+/// 去重后回传 App（仅在集合变化时回传一次），由原生页展示并供用户选择。
+private let mediaScanScript = """
 (function(){
   if(window.__lgMediaInstalled) return;
   window.__lgMediaInstalled = true;
@@ -119,7 +114,7 @@ private let mediaScanScript = #"""
     var path = p.pathname.toLowerCase();
     var ext = path.indexOf('.')>=0 ? path.split('.').pop() : '';
     return ['jpg','jpeg','png','webp','gif','heic','avif','bmp'].indexOf(ext) >= 0
-        || /xhscdn\.com|sns-img|sns-video/i.test(p.host);
+        || /xhscdn\\.com|sns-img|sns-video/i.test(p.host);
   }
   function isVid(u){
     if(!u || u.indexOf('blob:')===0 || u.indexOf('data:')===0) return false;
@@ -127,200 +122,9 @@ private let mediaScanScript = #"""
     var path = p.pathname.toLowerCase();
     var ext = path.indexOf('.')>=0 ? path.split('.').pop() : '';
     return ['mp4','mov','m4v','webm'].indexOf(ext) >= 0
-        || /xhscdn\.com|sns-video/i.test(p.host)
-        || /365yg\.com|bytecdn|douyin|tiktok|muscdn|tos-cn|bytedance|ibytedtos/i.test(p.host);
+        || /xhscdn\\.com|sns-video/i.test(p.host);
   }
-  function extractUrlsFromText(txt){
-    var out = [];
-    var re = /https?:\/\/[^\\s"'<>\\)]+/g;
-    var m;
-    while((m = re.exec(txt))){ var u = m[0]; if(isVid(u)) out.push(u); }
-    return out;
-  }
-
-  // 全局抓取缓冲：点击按钮后生成的真实直链都进这里，再关联到对应卡片
-  window.__lgReveal = { cards:{}, active:null, pendingLabel:null, pendingTimer:null };
-  function capturedUrl(u){
-    u = (u||'').trim();
-    if(!u || u.indexOf('blob:')===0) return;
-    if(!isVid(u)) return;
-    try{
-      if(window.__lgReveal.active && window.__lgReveal.pendingLabel){
-        var c = window.__lgReveal.cards[window.__lgReveal.active];
-        if(c){ c.qualities[window.__lgReveal.pendingLabel] = u; c.sizes[window.__lgReveal.pendingLabel] = window.__lgReveal.pendingSize || null; post('REVEAL '+window.__lgReveal.pendingLabel+' -> '+u.slice(0,50)); }
-      } else if(window.__lgReveal.active){
-        var cc = window.__lgReveal.cards[window.__lgReveal.active];
-        if(cc){ if(!cc.pool) cc.pool = []; if(cc.pool.indexOf(u)<0) cc.pool.push(u); if(!cc.poolSizes) cc.poolSizes=[]; if(cc.poolSizes.indexOf(u)<0) cc.poolSizes.push(window.__lgReveal.pendingSize || null); }
-      }
-    }catch(e){}
-  }
-  function clearPending(){
-    window.__lgReveal.pendingLabel = null;
-    window.__lgReveal.pendingSize = null;
-    if(window.__lgReveal.pendingTimer){ clearTimeout(window.__lgReveal.pendingTimer); window.__lgReveal.pendingTimer = null; }
-  }
-  function setPending(label, size){
-    window.__lgReveal.pendingLabel = label;
-    window.__lgReveal.pendingSize = size || null;
-    if(window.__lgReveal.pendingTimer) clearTimeout(window.__lgReveal.pendingTimer);
-    window.__lgReveal.pendingTimer = setTimeout(clearPending, 1200);
-  }
-
-  // 拦截 fetch（抖音直链常经由接口返回）
-  try{
-    var _fetch = window.fetch ? window.fetch.bind(window) : null;
-    if(_fetch){
-      window.fetch = function(input, init){
-        return _fetch(input, init).then(function(resp){
-          var u = (typeof input === 'string') ? input : (input && input.url) || '';
-          if(isVid(u)) capturedUrl(u);
-          try{ if(isVid(resp.url)) capturedUrl(resp.url); }catch(e){}
-          try{
-            var ct = (resp.headers && resp.headers.get) ? resp.headers.get('content-type') : '';
-            if(ct && ct.indexOf('json')>=0){
-              resp.clone().text().then(function(t){ extractUrlsFromText(t).forEach(function(x){ capturedUrl(x); }); }).catch(function(){});
-            }
-          }catch(e){}
-          return resp;
-        }, function(err){ return Promise.reject(err); });
-      };
-    }
-  }catch(e){}
-  // 拦截 XHR
-  try{
-    var _open = XMLHttpRequest.prototype.open;
-    XMLHttpRequest.prototype.open = function(method, url){ this.__lgUrl = url; return _open.apply(this, arguments); };
-    var _send = XMLHttpRequest.prototype.send;
-    XMLHttpRequest.prototype.send = function(){
-      var self = this;
-      this.addEventListener('load', function(){
-        if(isVid(self.__lgUrl)) capturedUrl(self.__lgUrl);
-        try{
-          var ct = self.getResponseHeader ? self.getResponseHeader('content-type') : '';
-          if(ct && ct.indexOf('json')>=0){ extractUrlsFromText(self.responseText||'').forEach(function(x){ capturedUrl(x); }); }
-        }catch(e){}
-      });
-      return _send.apply(this, arguments);
-    };
-  }catch(e){}
-  // 拦截剪贴板（「复制」按钮会把直链写入剪贴板）
-  try{
-    var _wt = navigator.clipboard.writeText.bind(navigator.clipboard);
-    navigator.clipboard.writeText = function(t){ capturedUrl(String(t)); return _wt(t); };
-  }catch(e){}
-  // 拦截 a.click 与 window.open：仅后台（隐藏）模式拦截媒体直链并阻止跳转；其余情况正常放行，避免破坏站点导航
-  try{
-    var _anchorClick = HTMLAnchorElement.prototype.click;
-    HTMLAnchorElement.prototype.click = function(){
-      var href = this.href || this.getAttribute('href') || '';
-      if(window.__lgAllowReveal === true && href && /https?:/.test(href) && isVid(href)){ capturedUrl(href); return; }
-      return _anchorClick.apply(this, arguments);
-    };
-    var _openw = window.open;
-    window.open = function(u){
-      var s = String(u || '');
-      if(window.__lgAllowReveal === true && s && /https?:/.test(s) && isVid(s)){ capturedUrl(s); return null; }
-      return _openw.apply(window, arguments);
-    };
-  }catch(e){}
-
-  // 拦截 location 跳转 / 赋值：部分站点「下载」按钮直接 location.href = 直链（或 assign / replace），
-  // 旧逻辑只拦了 a.click / window.open，漏掉这条路径，导致真实直链被导航守卫取消而抓取不到。
-  // 同样仅在后台（隐藏）模式拦截，可见模式保持站点原生行为。
-  try{
-    var _locHref = Object.getOwnPropertyDescriptor(window.Location.prototype, 'href');
-    if(_locHref && _locHref.set){
-      Object.defineProperty(window.Location.prototype, 'href', {
-        configurable: true,
-        get: _locHref.get,
-        set: function(v){
-          var s = String(v);
-          if(window.__lgAllowReveal === true && /^https?:\/\//i.test(s) && isVid(s)){ capturedUrl(s); post('LOC ' + s.slice(0,50)); return; }
-          return _locHref.set.call(this, v);
-        }
-      });
-    }
-  }catch(e){}
-  try{
-    var _locAssign = window.Location.prototype.assign;
-    window.Location.prototype.assign = function(u){ var s = String(u||''); if(window.__lgAllowReveal === true && s && isVid(s)){ capturedUrl(s); return; } return _locAssign.call(this, u); };
-    var _locReplace = window.Location.prototype.replace; window.Location.prototype.replace = function(u){ var s = String(u||''); if(window.__lgAllowReveal === true && s && isVid(s)){ capturedUrl(s); return; } return _locReplace.call(this, u); };
-  }catch(e){}
-  // 监听 copy 事件：部分站点「复制」按钮用 document.execCommand('copy')，异步剪贴板 API 拦截不到
-  try{
-    document.addEventListener('copy', function(e){
-      var t = '';
-      try{ t = (window.getSelection() && window.getSelection().toString()) || ''; }catch(_){}
-      if(!t && e.clipboardData){ try{ t = e.clipboardData.getData('text') || e.clipboardData.getData('text/plain') || ''; }catch(_){} }
-      extractUrlsFromText(t).forEach(function(x){ capturedUrl(x); });
-    });
-  }catch(e){}
-  // 供原生导航守卫回传被拦截的媒体直链（兜底：万一 JS 没拦住 location 跳转）
-  window.__lgNavCapture = function(u){ capturedUrl(String(u)); };
-
-  function qualityLabel(txt){
-    var m = txt.match(/(\d{3,4})\s*p/); if(m) return m[1]+'p';
-    if(/超高清|原画|蓝光/.test(txt)) return '超高清';
-    if(/高清/.test(txt)) return '高清';
-    if(/标清/.test(txt)) return '标清';
-    if(/无水印/.test(txt)) return '无水印';
-    return null;
-  }
-  // 从按钮文本提取文件大小（如 "1080P (12.3MB)" / "下载 5.6M"），用于「超过 10M 不自动播放」判断与 UI 展示
-  function fileSizeFromText(txt){
-    var m = txt.match(/(\d+(?:\.\d+)?)\s*(KB|MB|GB|TB|K|M|G|T)/i);
-    if(m){ return m[1] + m[2].toUpperCase(); }
-    return null;
-  }
-  function findCard(el){
-    var c = el;
-    for(var i=0;i<6 && c;i++){
-      if(c.classList && (c.classList.contains('group')||c.classList.contains('relative')||c.classList.contains('card'))) return c;
-      c = c.parentElement;
-    }
-    return el.parentElement || el;
-  }
-
-  // 自动点击各视频卡片的下载 / 复制按钮，触发真实直链生成（用串行队列 + 标签关联，避免错乱）
-  window.__lgClickQueue = [];
-  window.__lgClicking = false;
-  function enqueueReveal(){
-    if(window.__lgAllowReveal === false) return;   // 可见模式不自动点击，避免误触发真实下载
-    var vs = document.querySelectorAll('video');
-    for(var j=0;j<vs.length;j++){
-      var v = vs[j];
-      var src = v.src || v.currentSrc || '';
-      if(!isVid(src)) continue;
-      var card = findCard(v);
-      if(!card || card.__lgRevealed) continue;
-      card.__lgRevealed = true;
-      var id = 'c' + (window.__lgCardIdx = (window.__lgCardIdx||0)+1);
-      card.__lgId = id;
-      window.__lgReveal.cards[id] = { preview: src, poster: (v.poster||''), qualities:{}, sizes:{}, pool:[], poolSizes:[] };
-      var nodes = card.querySelectorAll('a,button');
-      for(var i=0;i<nodes.length;i++){
-        var n = nodes[i];
-        var txt = ((n.textContent||'')+' '+(n.getAttribute('aria-label')||'')).replace(/\s+/g,' ').trim();
-        if(/音频|提取/.test(txt)) continue;
-        if(!/下载|复制|无水印/.test(txt)) continue;
-        var label = qualityLabel(txt) || ('画质'+(Object.keys(window.__lgReveal.cards[id].qualities).length+1));
-        var fs = fileSizeFromText(txt);
-        window.__lgClickQueue.push({cardId:id, btn:n, label:label, size:fs});
-      }
-    }
-    if(!window.__lgClicking) processQueue();
-  }
-  function processQueue(){
-    if(window.__lgClickQueue.length===0){ window.__lgClicking = false; return; }
-    window.__lgClicking = true;
-    var job = window.__lgClickQueue.shift();
-    window.__lgReveal.active = job.cardId;
-    setPending(job.label, job.size);
-    try{ job.btn.click(); }catch(e){ post('click failed: '+e); }
-    setTimeout(processQueue, 350);
-  }
-
-  function scanDocImages(doc, imgs){
+  function scanDoc(doc, imgs, vids){
     if(!doc) return;
     var im = doc.images || [];
     for(var i=0;i<im.length;i++){
@@ -328,93 +132,59 @@ private let mediaScanScript = #"""
       var s = el.src || el.currentSrc || el.getAttribute('src');
       if(!isImg(s)) continue;
       var w = el.naturalWidth || el.width || el.clientWidth || 0;
-      if(w>0 && w<60) continue;
+      if(w>0 && w<60) continue;            // 排除过小图标/UI
       if(imgs.indexOf(s)<0) imgs.push(s);
     }
-  }
-  // 收集视频：① 页面上 src 就是直链的 <video>；② 自动点击「下载/复制」按钮后揭示出真实直链的卡片
-  // （抖音常见：video.src 初始非直链，需点击「复制/复制无水印链接」才生成直链，故单独遍历已揭示卡片）
-  function collectVideos(){
-    var items = [];
-    var seen = {};
-    var vs = document.querySelectorAll ? document.querySelectorAll('video') : [];
+    var vs = doc.querySelectorAll ? doc.querySelectorAll('video') : [];
     for(var j=0;j<vs.length;j++){
       var v = vs[j];
       var src = v.src || v.currentSrc
               || (v.querySelector && v.querySelector('source') ? v.querySelector('source').src : '')
               || '';
-      if(!isVid(src) || src.indexOf('blob:')===0) continue;
-      items.push({preview: src, qualities:[{label:'默认', url:src, size:null}], cover:(v.poster||''), referer: location.href});
-      seen[src] = true;
+      if(!isVid(src)) continue;
+      if(src.indexOf('blob:')===0) continue;
+      if(vids.indexOf(src)<0) vids.push(src);
     }
-    for(var cid in window.__lgReveal.cards){
-      if(!Object.prototype.hasOwnProperty.call(window.__lgReveal.cards, cid)) continue;
-      var c = window.__lgReveal.cards[cid];
-      var qs = [];
-      for(var k in c.qualities){ if(Object.prototype.hasOwnProperty.call(c.qualities,k)) qs.push({label:k, url:c.qualities[k], size:(c.sizes?c.sizes[k]:null)}); }
-      if(qs.length===0 && c.pool && c.pool.length){
-        for(var p=0;p<c.pool.length;p++){ qs.push({label:'画质'+(p+1), url:c.pool[p], size:(c.poolSizes&&c.poolSizes[p])||null}); }
-      }
-      if(qs.length===0) continue;  // 没有真实直链则不展示（避免占位空白）
-      var preview = (qs[0] && qs[0].url) || (isVid(c.preview)?c.preview:'');
-      if(!preview || seen[preview]) continue;
-      var cover = (c.poster && !isVid(c.poster)) ? c.poster : '';
-      items.push({preview: preview, qualities: qs, cover: cover, referer: location.href});
-    }
-    return items;
   }
   function collect(){
-    var imgs = [];
-    scanDocImages(document, imgs);
-    var items = collectVideos();
-    try{ enqueueReveal(); }catch(e){}
-    return {images: imgs, videoItems: items};
+    var imgs = [], vids = [];
+    scanDoc(document, imgs, vids);
+    try{
+      var frames = document.querySelectorAll('iframe');
+      for(var f=0; f<frames.length; f++){
+        var d; try{ d = frames[f].contentDocument; }catch(e){ continue; }
+        if(d) scanDoc(d, imgs, vids);
+      }
+    }catch(e){}
+    return {images: imgs, videos: vids};
   }
   var lastSig = '';
   function tick(){
     var m = collect();
-    var sig = m.images.join('|') + '##' + m.videoItems.map(function(it){ return it.preview + '|' + it.qualities.map(function(q){return q.url;}).join(','); }).join('##');
+    var sig = m.images.join('|') + '##' + m.videos.join('|');
     if(sig === lastSig) return;
-    if(m.images.length === 0 && m.videoItems.length === 0) return;
+    if(m.images.length === 0 && m.videos.length === 0) return;
     lastSig = sig;
-    post('MEDIA images=' + m.images.length + ' videos=' + m.videoItems.length);
+    post('MEDIA images=' + m.images.length + ' videos=' + m.videos.length);
     try{
       window.webkit.messageHandlers.appCapture.postMessage({
-        type: 'media', images: m.images, videoItems: m.videoItems, referer: location.href
+        type: 'media', images: m.images, videos: m.videos, referer: location.href
       });
     }catch(e){}
   }
   setInterval(tick, 700);
   setTimeout(tick, 400);
 })();
-"""#
-
-/// 将 JS 回传的单个视频字典转换为 ParsedVideo（含多清晰度变体）。
-private func parseVideoItem(_ dict: [String: Any]) -> ParsedVideo? {
-    guard let preview = dict["preview"] as? String, !preview.isEmpty else { return nil }
-    let referer = dict["referer"] as? String
-    let cover = dict["cover"] as? String
-    let rawQualities = dict["qualities"] as? [[String: Any]] ?? []
-    let qualities: [VideoQuality] = rawQualities.compactMap { q in
-        guard let url = q["url"] as? String, !url.isEmpty else { return nil }
-        let label = (q["label"] as? String)?.trimmingCharacters(in: .whitespaces) ?? "默认"
-        let size = q["size"] as? String
-        return VideoQuality(label: label.isEmpty ? "默认" : label, url: url, fileSize: size)
-    }
-    return ParsedVideo(previewURL: preview, qualities: qualities, referer: referer, coverURL: cover)
-}
+"""
 
 struct WebViewRepresentable: UIViewRepresentable {
     let url: URL
     let prefillLink: String?
     let store: WebViewStore
     let onMediaParsed: ([String], [ParsedVideo], String?) -> Void
-    /// 是否后台隐藏模式：仅隐藏模式下才自动点击下载/复制按钮来揭示真实直链（可见模式下不自动点，避免误触发真实下载）
-    let hidden: Bool
 
     func makeCoordinator() -> WebViewCoordinator {
-        WebViewCoordinator(onMediaParsed: onMediaParsed, prefillLink: prefillLink,
-                           hidden: hidden, baseHost: url.host ?? "")
+        WebViewCoordinator(onMediaParsed: onMediaParsed, prefillLink: prefillLink)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -424,9 +194,6 @@ struct WebViewRepresentable: UIViewRepresentable {
         // 注入媒体扫描脚本（documentEnd，页面脚本之后）
         let userScript = WKUserScript(source: mediaScanScript, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
         config.userContentController.addUserScript(userScript)
-        // 标记是否隐藏模式：控制是否自动点击按钮揭示直链
-        let flagScript = WKUserScript(source: "window.__lgAllowReveal = \(hidden ? "true" : "false");", injectionTime: .atDocumentEnd, forMainFrameOnly: false)
-        config.userContentController.addUserScript(flagScript)
         config.userContentController.add(context.coordinator, name: "appDebug")
         config.userContentController.add(context.coordinator, name: "appCapture")
         let wv = WKWebView(frame: .zero, configuration: config)
@@ -451,19 +218,11 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
     private let prefillLink: String?
     /// 已回传的媒体集合签名，避免重复弹出原生页
     private var lastSig: String?
-    /// 是否后台隐藏模式：隐藏模式下拦截一切离开主域的跨域导航，避免自动点击按钮跳到广告/下载中转页后 DOM 变空白
-    private let hidden: Bool
-    /// 解析主域（如 "dy.kukutool.com"）：隐藏模式下仅允许该域（含子域）内的导航
-    private let baseHost: String
 
     init(onMediaParsed: @escaping ([String], [ParsedVideo], String?) -> Void,
-         prefillLink: String?,
-         hidden: Bool,
-         baseHost: String) {
+         prefillLink: String?) {
         self.onMediaParsed = onMediaParsed
         self.prefillLink = prefillLink
-        self.hidden = hidden
-        self.baseHost = baseHost
     }
 
     // MARK: - WKScriptMessageHandler（接收诊断 / 媒体列表）
@@ -476,13 +235,12 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
         if message.name == "appCapture" {
             guard let dict = message.body as? [String: Any],
                   let type = dict["type"] as? String, type == "media",
-                  let images = dict["images"] as? [String] else { return }
-            let rawItems = dict["videoItems"] as? [[String: Any]] ?? []
+                  let images = dict["images"] as? [String],
+                  let videoURLs = dict["videos"] as? [String] else { return }
             let referer = dict["referer"] as? String
-            let videos = rawItems.compactMap { parseVideoItem($0) }
-            let sig = images.joined(separator: "|") + "##" + videos.map { v in
-                v.previewURL + "|" + v.qualities.map(\.url).joined(separator: ",")
-            }.joined(separator: "##")
+            // 适配 [ParsedVideo] 契约：朴素扫描无多清晰度，统一用空 qualities 包装
+            let videos = videoURLs.map { ParsedVideo(previewURL: $0, qualities: [], referer: referer) }
+            let sig = images.joined(separator: "|") + "##" + videoURLs.joined(separator: "|")
             guard sig != lastSig else { return }
             lastSig = sig
             print("[ParseWebView][Media] images=\(images.count) videos=\(videos.count) referer=\(referer ?? "")")
@@ -493,44 +251,6 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
     }
 
     // MARK: - 自动填入并触发解析（best-effort + 诊断回传）
-
-    /// 拦截导航到裸媒体文件 / 视频 CDN：自动点击下载/复制按钮可能触发 `location.href=直链` 或 a 默认跳转，
-    /// 这里直接取消，避免隐藏 WebView 离开解析页（直链已由 JS 拦截抓取）。
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard let url = navigationAction.request.url else { decisionHandler(.allow); return }
-        if Self.isMediaNavigation(url) {
-            // 直链被导航守卫拦截，但需把 URL 回传给 JS 收集（自动点击可能经由 location 跳转触发真实直链）
-            if let data = try? JSONSerialization.data(withJSONObject: [url.absoluteString]),
-               let arrStr = String(data: data, encoding: .utf8), arrStr.count >= 2 {
-                let jsLiteral = String(arrStr.dropFirst().dropLast())
-                let js = "try{window.__lgNavCapture(\(jsLiteral));}catch(e){}"
-                webView.evaluateJavaScript(js, completionHandler: nil)
-            }
-            decisionHandler(.cancel)
-            return
-        }
-        if hidden {
-            // 后台解析模式：除已知媒体直链外，再拦截一切离开解析主域的跨域导航
-            // （自动点击「下载」按钮可能跳到下载中转页 / 广告页，跳走后 DOM 变空白会回传空结果覆盖真实结果）。
-            // 子资源（图片 / 脚本）加载走资源加载代理而非导航代理，不受影响。
-            if let host = url.host, !baseHost.isEmpty, host.hasSuffix(baseHost) {
-                decisionHandler(.allow)
-            } else {
-                decisionHandler(.cancel)
-            }
-            return
-        }
-        decisionHandler(.allow)
-    }
-
-    private static func isMediaNavigation(_ url: URL) -> Bool {
-        let path = url.path.lowercased()
-        let ext = path.contains(".") ? (path.split(separator: ".").last.map(String.init) ?? "") : ""
-        if ["mp4", "mov", "m4v", "webm"].contains(ext) { return true }
-        let host = url.host?.lowercased() ?? ""
-        return ["365yg.com", "bytecdn", "douyin", "tiktok", "muscdn", "tos-cn",
-                "bytedance", "ibytedtos", "alicdn", "xhscdn", "sns-video"].contains(where: { host.contains($0) })
-    }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
         guard let link = prefillLink, !link.isEmpty, !didPrefill else { return }
