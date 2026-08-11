@@ -25,10 +25,6 @@ final class VideoEditViewModel: ObservableObject {
     /// 远程直链信息（流式播放用）：保存 / 转实况图时按需整段下载
     private var remoteURLString: String?
     private var remoteHeaders: [String: String] = [:]
-    /// 标记是否已回退到「下载到本地再播放」，避免重复触发
-    private var didFallback = false
-    /// 播放失败观察（AVPlayer 不携带 WebView Cookie 时 item.status 会变 .failed）
-    var itemObservation: NSKeyValueObservation?
     /// 下载进度（0~1）与进行中标志，供「保存视频」展示进度条
     @Published var downloadProgress: Double = 0
     @Published var isDownloading = false
@@ -43,23 +39,18 @@ final class VideoEditViewModel: ObservableObject {
         // 切换来源 / 清晰度时，先清掉旧的播放器与缓存
         player?.pause()
         player = nil
-        itemObservation = nil
         frames = []
         localURL = nil
         remoteURLString = nil
         remoteHeaders = [:]
-        didFallback = false
 
         do {
             switch source {
             case .remote(let remote, let referer):
+                // 站点（抖音 / 快手等）CDN 会校验 Referer 与移动端 UA，原生请求必须伪装，
+                // 否则一律 403。这是经实测稳定可用的原生直连方案。
                 var headers: [String: String] = ["User-Agent": VideoDownloadService.mobileUserAgent]
                 if let referer = referer, !referer.isEmpty { headers["Referer"] = referer }
-                // 同步 WebView 的站点 Cookie：站点以自身域名代理视频流时，原生请求必须带会话 Cookie，否则 403
-                if let url = URL(string: remote),
-                   let ch = MediaCookieJar.shared.cookieHeader(for: url), !ch.isEmpty {
-                    headers["Cookie"] = ch
-                }
                 remoteURLString = remote
                 remoteHeaders = headers
 
@@ -77,10 +68,6 @@ final class VideoEditViewModel: ObservableObject {
 
                 // 立即进入就绪态：播放器秒出并开始流式播放，不再等待整段下载
                 state = .ready
-
-                // 观察播放失败：AVPlayer 不携带 WebView Cookie，防盗链视频会在播放时才报 .failed，
-                // 此时回退为「下载到本地再播放」（下载请求会带上 Cookie）。
-                observeItem(item, remote: remote, headers: headers)
 
                 // 抽帧在后台异步完成（仅 <10s 视频展示平铺），不阻塞播放器展示
                 let dur = duration
@@ -101,90 +88,8 @@ final class VideoEditViewModel: ObservableObject {
                 state = .ready
             }
         } catch {
-            // 直链流式播放失败（多为 403 / 防盗链）：回退为「下载到本地再播放」
-            if case .remote(let remote, let referer) = source {
-                await fallbackToLocal(remote: remote, referer: referer)
-            } else {
-                errorMessage = error.localizedDescription
-                state = .error
-            }
-        }
-    }
-
-    // MARK: - 播放失败兜底
-
-    private func observeItem(_ item: AVPlayerItem, remote: String, headers: [String: String]) {
-        itemObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
-            guard observed.status == .failed else { return }
-            Task { @MainActor in
-                await self?.maybeFallback(remote: remote, headers: headers)
-            }
-        }
-    }
-
-    private func maybeFallback(remote: String, headers: [String: String]) async {
-        guard !didFallback else { return }
-        await fallbackToLocal(remote: remote, headers: headers)
-    }
-
-    /// 流式播放失败（403 / 防盗链）时的兜底：先尝试原生整段下载（带 Cookie + Referer），
-    /// 若仍失败则改由隐藏 WebView 自身上下文取流（携带其会话 Cookie，最贴近浏览器），写本地后再播放。
-    private func fallbackToLocal(remote: String, referer: String? = nil, headers: [String: String] = [:]) async {
-        guard !didFallback else { return }
-        didFallback = true
-        guard let url = URL(string: remote) else {
-            errorMessage = "视频地址无效，无法播放"
-            state = .error
-            return
-        }
-        var h = headers
-        if h["Referer"] == nil, let referer = referer, !referer.isEmpty { h["Referer"] = referer }
-        if h["Cookie"] == nil, let ch = MediaCookieJar.shared.cookieHeader(for: url), !ch.isEmpty { h["Cookie"] = ch }
-
-        // 回到加载态，提示「正在准备视频…」
-        state = .loading
-        errorMessage = ""
-
-        // 1) 先尝试原生下载（带 Referer + Cookie）
-        if let localURL = try? await VideoDownloadService.shared.download(remote, headers: h) {
-            self.localURL = localURL
-            await playLocal(localURL)
-            return
-        }
-        // 2) 原生失败（多为 403 / 防盗链）：改由隐藏 WebView 自身上下文取流（携带其会话 Cookie，最贴近浏览器）
-        do {
-            let localURL = try await downloadViaWebView(remote: remote, referer: referer)
-            self.localURL = localURL
-            await playLocal(localURL)
-        } catch {
             errorMessage = error.localizedDescription
             state = .error
-        }
-    }
-
-    /// 下载到本地再播放（本地文件无防盗链问题）
-    private func playLocal(_ url: URL) async {
-        do {
-            let asset = AVURLAsset(url: url)
-            let cm = try await asset.load(.duration)
-            duration = CMTimeGetSeconds(cm)
-            let item = AVPlayerItem(asset: asset)
-            let p = AVPlayer(playerItem: item)
-            p.automaticallyWaitsToMinimizeStalling = false
-            player = p
-            state = .ready
-        } catch {
-            errorMessage = error.localizedDescription
-            state = .error
-        }
-    }
-
-    /// 经隐藏 WebView 自身上下文取流（自动携带 WebView 会话 Cookie），返回本地文件 URL
-    private func downloadViaWebView(remote: String, referer: String?, onProgress: ((Double) -> Void)? = nil) async throws -> URL {
-        try await withCheckedThrowingContinuation { cont in
-            MediaFetchBridge.shared.fetch(url: remote, referer: referer, onProgress: onProgress) { result in
-                cont.resume(with: result)
-            }
         }
     }
 
@@ -218,34 +123,23 @@ final class VideoEditViewModel: ObservableObject {
         return result
     }
 
-    /// 下载当前来源到本地（带进度回调），供「保存视频」展示进度。
-    /// 原生下载失败（403 / 防盗链）时兜底为 WebView 自身上下文取流。
+    /// 下载当前来源到本地（带进度回调），供「保存视频」展示进度
     func downloadCurrent(_ source: VideoEditSource) async throws -> URL {
         let remote: String
-        let baseHeaders: [String: String]
-        let referer: String?
+        let headers: [String: String]
         switch source {
-        case .remote(let url, let ref):
+        case .remote(let url, let referer):
             remote = url
-            referer = ref
             var h: [String: String] = ["User-Agent": VideoDownloadService.mobileUserAgent]
-            if let ref = ref, !ref.isEmpty { h["Referer"] = ref }
-            if let u = URL(string: url), let ch = MediaCookieJar.shared.cookieHeader(for: u), !ch.isEmpty { h["Cookie"] = ch }
-            baseHeaders = h
+            if let referer = referer, !referer.isEmpty { h["Referer"] = referer }
+            headers = h
         case .local(let url):
             return url
         }
         isDownloading = true
         downloadProgress = 0
         defer { isDownloading = false }
-        // 1) 原生下载（带 Referer + Cookie）
-        if let url = try? await VideoDownloadService.shared.download(remote, headers: baseHeaders, onProgress: { p in
-            Task { @MainActor in self.downloadProgress = p }
-        }) {
-            return url
-        }
-        // 2) 兜底：WebView 自身上下文取流（携带会话 Cookie）
-        return try await downloadViaWebView(remote: remote, referer: referer) { p in
+        return try await VideoDownloadService.shared.download(remote, headers: headers) { p in
             Task { @MainActor in self.downloadProgress = p }
         }
     }
@@ -261,13 +155,7 @@ final class VideoEditViewModel: ObservableObject {
                 url = localURL
             } else if let remote = remoteURLString {
                 state = .exporting
-                // 1) 原生下载（带 Referer + Cookie）
-                if let u = try? await VideoDownloadService.shared.download(remote, headers: remoteHeaders) {
-                    url = u
-                } else {
-                    // 2) 兜底：WebView 自身上下文取流（携带会话 Cookie）
-                    url = try await downloadViaWebView(remote: remote, referer: remoteHeaders["Referer"])
-                }
+                url = try await VideoDownloadService.shared.download(remote, headers: remoteHeaders)
                 localURL = url
             } else {
                 return nil

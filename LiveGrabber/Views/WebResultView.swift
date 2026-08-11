@@ -965,7 +965,6 @@ struct VideoDrawerView: View {
         .onDisappear {
             vm.player?.pause()
             vm.player = nil
-            vm.itemObservation = nil
         }
     }
 
