@@ -803,6 +803,9 @@ struct VideoDrawerView: View {
         return video.qualities
     }
 
+    /// 是否展示清晰度选择条：仅当解析出多于一种清晰度时展示；单清晰度不显示「默认」
+    private var showQualitySelector: Bool { video.qualities.count > 1 }
+
     /// 当前选中清晰度对应的编辑来源（用于下载/播放/转实况图）
     private var currentSource: VideoEditSource {
         let q = effQualities[selectedIndex]
@@ -916,9 +919,11 @@ struct VideoDrawerView: View {
                         .padding(.horizontal, 12)
                 }
 
-                // 清晰度选择：默认最高（无水印优先），用户可切换
-                qualitySelector
-                    .padding(.top, 12)
+                // 清晰度选择：仅在多于一种清晰度时才展示（单清晰度不显示「默认」）
+                if showQualitySelector {
+                    qualitySelector
+                        .padding(.top, 12)
+                }
 
                 Spacer()
 
@@ -957,6 +962,7 @@ struct VideoDrawerView: View {
         .onDisappear {
             vm.player?.pause()
             vm.player = nil
+            vm.itemObservation = nil
         }
     }
 

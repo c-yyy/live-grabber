@@ -15,6 +15,44 @@ enum DownloadError: LocalizedError {
     }
 }
 
+/// 从内嵌 WebView 抓取并暂存 Cookie，供原生下载 / 播放使用。
+///
+/// 许多解析站（如 dy.kukutool.com）会以**自身域名代理**视频流（`*.dy.kukutool.com/...mp4`），
+/// 原生 `URLSession` / `AVPlayer` 与 `WKWebView` **不共享 Cookie 存储**——
+/// 网页端能播放是因为带着站点会话 Cookie，而 App 原生请求直链时没有这些 Cookie，
+/// 站点便以 403「你没有所访问请求的资源的许可」拒绝。把 WebView 的 Cookie 同步给原生请求即可消除该差异。
+final class MediaCookieJar {
+    static let shared = MediaCookieJar()
+    private let lock = NSLock()
+    private var cookies: [HTTPCookie] = []
+
+    /// 合并写入（同名同域覆盖），由 WebView 解析出媒体时调用。
+    func store(_ new: [HTTPCookie]) {
+        lock.lock()
+        defer { lock.unlock() }
+        var merged = cookies
+        for c in new {
+            merged.removeAll { $0.name == c.name && $0.domain == c.domain }
+            merged.append(c)
+        }
+        cookies = merged
+    }
+
+    /// 构造匹配目标 URL 域名的 `Cookie` 请求头（多个以 `; ` 拼接），无匹配返回 nil。
+    func cookieHeader(for url: URL) -> String? {
+        guard let host = url.host else { return nil }
+        let matched = lock.withLock { cookies }.filter { cookie in
+            let d = cookie.domain
+            if d.hasPrefix(".") {
+                return host == String(d.dropFirst()) || host.hasSuffix(d)
+            }
+            return host == d || host.hasSuffix("." + d)
+        }
+        guard !matched.isEmpty else { return nil }
+        return matched.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+    }
+}
+
 /// 视频下载服务：把后端返回的直链下载到本地临时文件
 struct VideoDownloadService {
     /// 与内嵌 WebView 一致的移动端 Safari UA：抖音 / 快手等 CDN 会校验 UA，
@@ -50,6 +88,10 @@ struct VideoDownloadService {
         var request = URLRequest(url: url)
         for (key, value) in headers {
             request.setValue(value, forHTTPHeaderField: key)
+        }
+        // 同步 WebView 的站点 Cookie：站点以自身域名代理视频流时，原生请求必须带会话 Cookie，否则 403
+        if let cookieHeader = MediaCookieJar.shared.cookieHeader(for: url), !cookieHeader.isEmpty {
+            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
         }
 
         Logger.info("开始下载: \(url.host ?? "") (headers: \(headers.count))")

@@ -486,8 +486,18 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
             guard sig != lastSig else { return }
             lastSig = sig
             print("[ParseWebView][Media] images=\(images.count) videos=\(videos.count) referer=\(referer ?? "")")
-            DispatchQueue.main.async { [weak self] in
-                self?.onMediaParsed(images, videos, referer)
+            // 抓取 WebView 的站点 Cookie（与解析同域），供原生下载 / 播放携带，消除「网页端 OK / App 端 403」
+            if let wv = message.webView {
+                wv.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                    MediaCookieJar.shared.store(cookies)
+                    DispatchQueue.main.async { [weak self] in
+                        self?.onMediaParsed(images, videos, referer)
+                    }
+                }
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onMediaParsed(images, videos, referer)
+                }
             }
         }
     }
