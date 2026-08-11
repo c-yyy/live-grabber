@@ -33,9 +33,11 @@ struct VideoDownloadService {
     ///   - headers: 后端一并下发的请求头。**必须原样带上**——B站等站点的 CDN
     ///     会校验 Referer，裸请求一律 403。
     ///   - fileExtension: 落地文件的扩展名（视频 mp4 / 实况静态帧 jpg）
+    ///   - onProgress: 可选下载进度回调，参数为 0...1（未知总大小时始终为 0）
     func download(_ remoteURLString: String,
                   headers: [String: String] = [:],
-                  fileExtension: String = "mp4") async throws -> URL {
+                  fileExtension: String = "mp4",
+                  onProgress: ((Double) -> Void)? = nil) async throws -> URL {
         guard let url = URL(string: remoteURLString) else {
             throw DownloadError.invalidURL
         }
@@ -47,7 +49,8 @@ struct VideoDownloadService {
 
         Logger.info("开始下载: \(url.host ?? "") (headers: \(headers.count))")
 
-        let (tmpURL, response) = try await session.download(for: request)
+        // 流式下载以回报进度（HTTP 状态码在响应首部即已就绪，无需等待完整body）
+        let (bytes, response) = try await session.bytes(for: request)
 
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw DownloadError.failed(NSError(
@@ -56,6 +59,7 @@ struct VideoDownloadService {
             ))
         }
 
+        let expected = response.expectedContentLength
         let finalURL = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
             .appendingPathExtension(fileExtension)
@@ -63,7 +67,37 @@ struct VideoDownloadService {
         if FileManager.default.fileExists(atPath: finalURL.path) {
             try? FileManager.default.removeItem(at: finalURL)
         }
-        try FileManager.default.moveItem(at: tmpURL, to: finalURL)
+        FileManager.default.createFile(atPath: finalURL.path, contents: nil)
+
+        let handle = try FileHandle(forWritingTo: finalURL)
+        defer { try? handle.close() }
+
+        // AsyncBytes 逐字节（UInt8）产出，缓冲累积写以减少系统调用
+        var buffer = Data()
+        var received: Int64 = 0
+        let flushThreshold = 64 * 1024
+        do {
+            for try await byte in bytes {
+                buffer.append(byte)
+                received += 1
+                if buffer.count >= flushThreshold {
+                    try handle.write(contentsOf: buffer)
+                    buffer.removeAll(keepingCapacity: true)
+                    if expected > 0 {
+                        onProgress?(min(1.0, Double(received) / Double(expected)))
+                    }
+                }
+            }
+            if !buffer.isEmpty {
+                try handle.write(contentsOf: buffer)
+            }
+            if expected > 0 {
+                onProgress?(1.0)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: finalURL)
+            throw error
+        }
 
         Logger.info("已下载到: \(finalURL.lastPathComponent)")
         return finalURL

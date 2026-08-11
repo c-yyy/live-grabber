@@ -719,6 +719,7 @@ struct VideoDrawerView: View {
     @StateObject private var vm = VideoEditViewModel()
     @State private var exporting = false
     @State private var savingVideo = false
+    @State private var saveVideoProgress: Double = 0
     @State private var saveVideoMsg: String?
 
     var body: some View {
@@ -788,12 +789,30 @@ struct VideoDrawerView: View {
                         .padding(.bottom, 6)
                 }
 
-                BrutalistButton(title: savingVideo ? "保存中…" : "保存视频", backgroundColor: BrutalistColors.green) {
+                BrutalistButton(
+                    title: saveVideoTitle,
+                    backgroundColor: BrutalistColors.green,
+                    isEnabled: !savingVideo,
+                    isLoading: savingVideo
+                ) {
                     Task { await saveVideo() }
                 }
                 .padding(.horizontal, 20)
 
-                BrutalistButton(title: exporting ? "处理中…" : "转为实况图", backgroundColor: BrutalistColors.pink) {
+                if savingVideo && saveVideoProgress > 0 {
+                    ProgressView(value: saveVideoProgress)
+                        .progressViewStyle(.linear)
+                        .tint(BrutalistColors.green)
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 4)
+                }
+
+                BrutalistButton(
+                    title: exporting ? "处理中…" : "转为实况图",
+                    backgroundColor: BrutalistColors.pink,
+                    isEnabled: !exporting,
+                    isLoading: exporting
+                ) {
                     Task { await confirm() }
                 }
                 .padding(.horizontal, 20)
@@ -818,6 +837,7 @@ struct VideoDrawerView: View {
     private func saveVideo() async {
         guard !savingVideo else { return }
         savingVideo = true
+        saveVideoProgress = 0
         defer { savingVideo = false }
         do {
             let url: URL
@@ -825,15 +845,25 @@ struct VideoDrawerView: View {
             case .remote(let remote, let referer):
                 var headers: [String: String] = [:]
                 if let referer = referer, !referer.isEmpty { headers["Referer"] = referer }
-                url = try await VideoDownloadService.shared.download(remote, headers: headers)
+                url = try await VideoDownloadService.shared.download(remote, headers: headers) { p in
+                    Task { @MainActor in saveVideoProgress = p }
+                }
             case .local(let local):
                 url = local
             }
+            await MainActor.run { saveVideoProgress = 1 }
             try await PhotoLibraryService.shared.saveVideo(url: url)
             await MainActor.run { saveVideoMsg = "已保存到相册" }
         } catch {
             await MainActor.run { saveVideoMsg = "保存失败：\(error.localizedDescription)" }
         }
+    }
+
+    private var saveVideoTitle: String {
+        if savingVideo {
+            return saveVideoProgress > 0 ? "保存中 \(Int(saveVideoProgress * 100))%" : "保存中…"
+        }
+        return "保存视频"
     }
 }
 
