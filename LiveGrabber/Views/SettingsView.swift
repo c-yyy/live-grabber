@@ -16,8 +16,10 @@ struct AppInfo {
 struct SettingsView: View {
     @Environment(\.dismiss) var dismiss
     @AppStorage("appLanguage") private var appLanguage = "zh-Hans"
+    @AppStorage("privacy_policy_accepted") private var privacyAccepted = false
     @State private var showDonation = false
     @State private var showWeChatQR = false
+    @State private var showPrivacy = false
     @State private var showEmailCopied = false
 
     var body: some View {
@@ -307,6 +309,75 @@ struct SettingsView: View {
                         .padding(.trailing, 4)
                         .padding(.bottom, 4)
                         .padding(.horizontal, 20)
+
+                        // 隐私政策
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "hand.raised.fill")
+                                    .font(.system(size: 16, weight: .black))
+                                    .foregroundColor(.black)
+                                Text(tr("settings.privacy"))
+                                    .font(.system(size: 16, weight: .black))
+                                    .foregroundColor(.black)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .background(BrutalistColors.yellow)
+                            .overlay(Rectangle().stroke(.black, lineWidth: 2))
+
+                            VStack(alignment: .leading, spacing: 0) {
+                                Button(action: { showPrivacy = true }) {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "doc.text.fill")
+                                            .font(.system(size: 16, weight: .black))
+                                            .foregroundColor(.black)
+                                            .frame(width: 34, height: 34)
+                                            .background(BrutalistColors.yellow.opacity(0.35))
+                                            .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(tr("settings.privacy.view"))
+                                                .font(.system(size: 11))
+                                                .foregroundColor(BrutalistColors.gray)
+                                            Text(tr("settings.privacy.desc"))
+                                                .font(.system(size: 13, weight: .black))
+                                                .foregroundColor(.black)
+                                        }
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 14, weight: .black))
+                                            .foregroundColor(.black)
+                                    }
+                                }
+                                .padding(.vertical, 10)
+
+                                if privacyAccepted {
+                                    Divider().background(Color.black)
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "checkmark.seal.fill")
+                                            .font(.system(size: 14, weight: .black))
+                                            .foregroundColor(.black)
+                                        Text(tr("settings.privacy.accepted"))
+                                            .font(.system(size: 12, weight: .black))
+                                            .foregroundColor(.black)
+                                        Spacer()
+                                        Text(PrivacyPolicy.lastUpdated)
+                                            .font(.system(size: 11))
+                                            .foregroundColor(BrutalistColors.gray)
+                                    }
+                                    .padding(.vertical, 10)
+                                }
+                            }
+                            .padding(14)
+                            .background(.white)
+                            .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                        }
+                        .background(.white)
+                        .overlay(Rectangle().stroke(.black, lineWidth: 3))
+                        .background(Rectangle().fill(.black).offset(x: 4, y: 4))
+                        .padding(.trailing, 4)
+                        .padding(.bottom, 4)
+                        .padding(.horizontal, 20)
                     }
                     .padding(.vertical, 20)
                 }
@@ -329,6 +400,9 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showWeChatQR) {
                 WeChatQRSheet()
+            }
+            .sheet(isPresented: $showPrivacy) {
+                PrivacyPolicySheet()
             }
             .alert(tr("settings.email.copied"), isPresented: $showEmailCopied) {
                 Button(tr("settings.ok"), role: .cancel) {}
@@ -571,5 +645,107 @@ struct WeChatQRSheet: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - 隐私政策弹窗
+// forced = true 时为首次启动强制同意（无关闭按钮；未同意不可关闭）。
+// forced = false 时为设置页"查看隐私政策"入口（可正常关闭）。
+struct PrivacyPolicySheet: View {
+    var forced: Bool = false
+
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("privacy_policy_accepted") private var accepted = false
+    @AppStorage("appLanguage") private var appLanguage = "zh-Hans"
+
+    private var items: [PrivacyItem] { PrivacyPolicy.items(language: appLanguage) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                if !forced {
+                    Button(action: dismiss.callAsFunction) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .black))
+                            .foregroundColor(.black)
+                            .frame(width: 34, height: 34)
+                            .background(.white)
+                            .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                    }
+                }
+                Spacer()
+                Text(tr("privacy.title"))
+                    .font(.system(size: 16, weight: .black))
+                    .foregroundColor(.black)
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(BrutalistColors.yellow)
+            Divider().background(Color.black)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(tr("privacy.intro"))
+                        .font(.system(size: 12))
+                        .foregroundColor(BrutalistColors.gray)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(tr("privacy.updated"))
+                            .font(.system(size: 11, weight: .black))
+                            .foregroundColor(.black)
+                        Text(PrivacyPolicy.lastUpdated)
+                            .font(.system(size: 11))
+                            .foregroundColor(BrutalistColors.gray)
+                    }
+
+                    ForEach(items, id: \.title) { item in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(item.title)
+                                .font(.system(size: 13, weight: .black))
+                                .foregroundColor(.black)
+                                .fixedSize(horizontal: false, vertical: true)
+                            ForEach(item.paragraphs, id: \.self) { p in
+                                Text(p)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(BrutalistColors.gray)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 20)
+                }
+                .padding(20)
+            }
+
+            // 底部操作
+            if forced {
+                Button(action: {
+                    accepted = true
+                    dismiss()
+                }) {
+                    Text(tr("privacy.accept"))
+                        .font(.system(size: 15, weight: .black))
+                        .foregroundColor(.black)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(BrutalistColors.pink)
+                        .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                }
+            } else {
+                Button(action: dismiss.callAsFunction) {
+                    Text(tr("privacy.close"))
+                        .font(.system(size: 15, weight: .black))
+                        .foregroundColor(.black)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(BrutalistColors.yellow)
+                        .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                }
+            }
+        }
+        .background(BrutalistColors.offWhite.ignoresSafeArea())
+        .interactiveDismissDisabled(forced)
     }
 }

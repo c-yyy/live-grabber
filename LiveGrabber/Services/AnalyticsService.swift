@@ -19,8 +19,10 @@ final class AnalyticsService {
 
     private init() {}
 
-    /// 发送一个埋点事件。endpoint 未配置时静默丢弃。
+    /// 发送一个埋点事件。
+    /// 合规：未同意隐私政策（告知-同意原则）或 endpoint 未配置时，静默丢弃，不发送任何数据。
     func track(_ event: String, payload: [String: String] = [:]) {
+        guard UserDefaults.standard.bool(forKey: "privacy_policy_accepted") else { return }
         guard let endpoint = endpoint, !endpoint.isEmpty,
               let url = URL(string: endpoint) else { return }
 

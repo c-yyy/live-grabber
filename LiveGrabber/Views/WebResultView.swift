@@ -872,7 +872,7 @@ struct VideoDrawerView: View {
                         .overlay(Rectangle().stroke(.black, lineWidth: 2))
                 }
                 Spacer()
-                Text("视频编辑")
+                Text("视频预览")
                     .font(.system(size: 15, weight: .black))
                     .foregroundColor(.black)
                 Spacer()

@@ -7,7 +7,7 @@ struct LiveGrabberApp: App {
 
     var body: some Scene {
         WindowGroup {
-            HomeView()
+            RootView()
                 .environmentObject(appState)
                 .preferredColorScheme(.light)
                 .onChange(of: scenePhase) { newPhase in
@@ -16,6 +16,22 @@ struct LiveGrabberApp: App {
                     }
                 }
         }
+    }
+}
+
+/// 根容器：在首次启动且用户尚未同意隐私政策时，强制弹出隐私政策（告知-同意原则）。
+struct RootView: View {
+    @AppStorage("privacy_policy_accepted") private var accepted = false
+    @State private var showGate = false
+
+    var body: some View {
+        HomeView()
+            .onAppear {
+                if !accepted { showGate = true }
+            }
+            .fullScreenCover(isPresented: $showGate) {
+                PrivacyPolicySheet(forced: true)
+            }
     }
 }
 

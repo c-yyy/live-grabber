@@ -33,8 +33,19 @@
 "settings.first.use" = "First Use";
 "settings.usage.count" = "Total Opens";
 
+"settings.privacy" = "Privacy Policy";
+"settings.privacy.view" = "View Privacy Policy";
+"settings.privacy.desc" = "What we collect & your rights";
+"settings.privacy.accepted" = "Agreed";
+
 "settings.email.copied" = "Feedback email copied";
 "settings.ok" = "OK";
+
+"privacy.title" = "Privacy Policy";
+"privacy.updated" = "Last updated: ";
+"privacy.accept" = "I Have Read and Agree";
+"privacy.close" = "Close";
+"privacy.intro" = "We respect your privacy. Below is how we collect, use and protect your information under the Personal Information Protection Law.";
 
 "donation.title" = "Support the Author";
 "donation.coffee" = "If this tool helped you, buy the author a coffee ☕️";

@@ -19,6 +19,7 @@
 		5070526C804EEC98F86BEB9A /* ProcessState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00906784046DD0DA5D6A3F85 /* ProcessState.swift */; };
 		57AAB3E64F5847129290E08D /* BrutalistProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = A52668FB40E51FADF960226A /* BrutalistProgress.swift */; };
 		5B009261456AECE4D6921983 /* ProcessView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68AA5DBF71482267CF16176E /* ProcessView.swift */; };
+		69AABA0E5F06C07486B49EF1 /* PrivacyPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4B4F143730DB8E2BEFBB12 /* PrivacyPolicy.swift */; };
 		6A9E0B97DA1FA4E4B614B2AF /* VideoPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0A528792BFC03BCFE1F2394 /* VideoPicker.swift */; };
 		74B42EB06B2D70D919101CE9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 83912F88DBF5551846FF7F07 /* Assets.xcassets */; };
 		82FCDBC233F4316713234FA6 /* View+Keyboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E37485B6CB07C514BB0EB69E /* View+Keyboard.swift */; };
@@ -71,12 +72,13 @@
 		C5C5FD01D42B73573BFB3B0F /* HistoryItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryItem.swift; sourceTree = "<group>"; };
 		CC5318D2403497BDFD08515F /* ParseFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParseFlow.swift; sourceTree = "<group>"; };
 		CF4FE36362560E68A7DC6C57 /* HomeViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViewModel.swift; sourceTree = "<group>"; };
+		DC4B4F143730DB8E2BEFBB12 /* PrivacyPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyPolicy.swift; sourceTree = "<group>"; };
 		E37485B6CB07C514BB0EB69E /* View+Keyboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "View+Keyboard.swift"; sourceTree = "<group>"; };
 		E3AB17C88A80C8A342C60E1A /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		E7D219DE8B83533DF83B3EF7 /* LiveGrabberApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveGrabberApp.swift; sourceTree = "<group>"; };
 		EBED59977072BE233C95DCEB /* ParseWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParseWebView.swift; sourceTree = "<group>"; };
 		EEF4C82FDE0B4D4CCB7843DC /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
-		F1D8403C9C10EB535F5D4F34 /* LiveGrabber.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LiveGrabber.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F1D8403C9C10EB535F5D4F34 /* LiveGrabber.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LiveGrabber.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F33E179AEF8001E5873B187C /* ThumbnailStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThumbnailStore.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -111,6 +113,7 @@
 				05243312A210633D5B60A96A /* LinkParserService.swift */,
 				5B78CC49FA1C5C7A7403329E /* LivePhotoConverter.swift */,
 				38988D3C93AA49DBB7D40CB2 /* PhotoLibraryService.swift */,
+				DC4B4F143730DB8E2BEFBB12 /* PrivacyPolicy.swift */,
 				03DCBE3828BA6F5481B25EFA /* UsageStats.swift */,
 				7B747196498DB2F4D5ABA534 /* VideoDownloadService.swift */,
 			);
@@ -232,6 +235,7 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					A13015D6F73A95573C8F4F55 = {
+						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -292,6 +296,7 @@
 				36A9CB17CDBB6BD57CCE88BF /* ParseResult.swift in Sources */,
 				C61DEA33B171558EF1E832A7 /* ParseWebView.swift in Sources */,
 				C888E9CE02B5899BEBD46AE8 /* PhotoLibraryService.swift in Sources */,
+				69AABA0E5F06C07486B49EF1 /* PrivacyPolicy.swift in Sources */,
 				5070526C804EEC98F86BEB9A /* ProcessState.swift in Sources */,
 				5B009261456AECE4D6921983 /* ProcessView.swift in Sources */,
 				40ACCC84C6149E258AC903C0 /* ProcessViewModel.swift in Sources */,
@@ -328,7 +333,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 2HVX3L24N3;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_FILE = LiveGrabber/Resources/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -412,7 +417,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 2HVX3L24N3;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_FILE = LiveGrabber/Resources/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (

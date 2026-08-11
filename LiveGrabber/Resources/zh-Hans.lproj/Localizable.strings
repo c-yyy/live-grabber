@@ -33,8 +33,19 @@
 "settings.first.use" = "首次使用";
 "settings.usage.count" = "累计打开";
 
+"settings.privacy" = "隐私政策";
+"settings.privacy.view" = "查看隐私政策";
+"settings.privacy.desc" = "我们收集的信息与您的权利";
+"settings.privacy.accepted" = "已同意";
+
 "settings.email.copied" = "已复制反馈邮箱";
 "settings.ok" = "好的";
+
+"privacy.title" = "隐私政策";
+"privacy.updated" = "最后更新：";
+"privacy.accept" = "我已知悉并同意";
+"privacy.close" = "关闭";
+"privacy.intro" = "我们重视您的个人信息保护。以下说明我们如何依据《个人信息保护法》收集、使用与保护您的信息。";
 
 "donation.title" = "小额打赏";
 "donation.coffee" = "如果这个工具帮到了你，可以请作者喝杯咖啡 ☕️";
