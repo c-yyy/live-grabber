@@ -20,7 +20,7 @@
 "settings.platform" = "Platform";
 "settings.tech" = "Tech";
 "settings.about.desc" = "Live Grabber downloads videos without watermark and converts them to Live Photos. Conversion runs on your iPhone; link parsing uses the built-in web flow.";
-"settings.about.platforms" = "Supported: Xiaohongshu, Weibo, Bilibili, Douyin, Zhihu, Xigua, Tieba, Kuaishou, Instagram, TikTok, Facebook & more";
+"settings.about.platforms" = "Supports Douyin, Kuaishou, Xiaohongshu, Bilibili and other major platforms (subject to the parsing service).";
 "settings.about.free" = "Free · Unlimited · No login required";
 
 "settings.about.author" = "About the Author";
