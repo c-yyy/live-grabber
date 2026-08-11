@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// 解析到的媒体结果（图片直链 + 视频直链 + 页面 referer）。
+/// 解析到的媒体结果（图片直链 + 视频直链 + 页面 referer + 平台）。
 /// 用 `Identifiable` 包装，直接作为状态机数据，随展示一起提交，杜绝数据/展示标志异步同设导致的空值。
 struct MediaResult: Identifiable {
     let id = UUID()
     let images: [String]
     let videos: [String]
     let referer: String?
+    let platform: Platform
 }
 
 /// 解析流程状态机：加载中 / 出结果 / 失败。
@@ -66,6 +67,12 @@ struct WebParseFlow: View {
     /// 媒体去重签名，避免连续多条相同回传重复切换页面
     @State private var lastMediaSig: String?
 
+    /// 根据入口链接识别平台（如 bilibili），用于结果页做平台相关展示
+    private var detectedPlatform: Platform {
+        guard let link = prefillLink, !link.isEmpty else { return .unknown }
+        return URLMatcher.detectPlatform(link)
+    }
+
     @State private var showImportSheet = false
     @State private var showPhotoPicker = false
     @State private var showFilePicker = false
@@ -80,7 +87,7 @@ struct WebParseFlow: View {
                     let sig = images.joined(separator: "|") + "##" + videos.joined(separator: "|")
                     guard sig != lastMediaSig else { return }
                     lastMediaSig = sig
-                    flow.mediaResult = MediaResult(images: images, videos: videos, referer: referer)
+                    flow.mediaResult = MediaResult(images: images, videos: videos, referer: referer, platform: detectedPlatform)
                     flow.phase = .result
                 },
                 onImport: { showImportSheet = true },
@@ -102,6 +109,7 @@ struct WebParseFlow: View {
                         images: r.images,
                         videos: r.videos,
                         referer: r.referer,
+                        platform: r.platform,
                         onConvert: { localURL, coverURL in
                             flow.importedLocalURL = localURL
                             flow.coverImageURL = coverURL

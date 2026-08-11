@@ -1,3 +1,8 @@
+<p align="center">
+  <a href="README.md"><strong>中文</strong></a> ·
+  <a href="README-en.md"><strong>English</strong></a>
+</p>
+
 # LiveGrabber
 
 一个简洁的无水印视频下载 + Live Photo 转换工具，专为 iPhone 设计。

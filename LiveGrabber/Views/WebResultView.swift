@@ -11,10 +11,22 @@ struct WebResultView: View {
     let images: [String]
     let videos: [String]
     let referer: String?
+    /// 来源平台，用于平台相关展示（如 bilibili 时图片部分即视频封面）
+    let platform: Platform
     /// 用户在视频编辑器里确认后，回调交回裁剪后的本地视频 URL 与选中的封面图 URL
     var onConvert: (URL, URL?) -> Void
     var onBack: () -> Void
     @EnvironmentObject var appState: AppState
+
+    /// bilibili 解析时，图片部分即为视频封面：只展示 B站 域名（hdslb/bilibili）的图片。
+    /// 非 bilibili 或其他平台时，原样返回所有抓到的图片。
+    private var coverImages: [String] {
+        if platform == .bilibili {
+            let covers = images.filter { $0.contains("hdslb") || $0.contains("bilibili") }
+            if !covers.isEmpty { return covers }
+        }
+        return images
+    }
 
     @State private var saving = false
     @State private var statusMessage: String?
@@ -42,7 +54,7 @@ struct WebResultView: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {
-                            if !images.isEmpty { imageSection }
+                            if !coverImages.isEmpty { imageSection }
                             if !videos.isEmpty { videoSection }
                         }
                         .padding(.vertical, 16)
@@ -62,7 +74,7 @@ struct WebResultView: View {
         }
         .sheet(item: $previewImage) { initial in
             ImagePreviewCarousel(
-                images: images,
+                images: coverImages,
                 initial: initial,
                 referer: referer,
                 onSave: { localURL in
@@ -107,7 +119,7 @@ struct WebResultView: View {
     private var imageSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("图片 (\(images.count))")
+                Text("图片 (\(coverImages.count))")
                     .font(.system(size: 14, weight: .black))
                     .foregroundColor(.black)
                 Spacer()
@@ -126,7 +138,7 @@ struct WebResultView: View {
             .padding(.horizontal, 16)
 
             LazyVGrid(columns: columns, spacing: 10) {
-                ForEach(images, id: \.self) { url in
+                ForEach(coverImages, id: \.self) { url in
                     ImageThumbnailView(url: url, referer: refererFor(url))
                         .frame(width: 110, height: 150)
                         .overlay(Rectangle().stroke(.black, lineWidth: 2))
@@ -206,9 +218,18 @@ struct WebResultView: View {
     }
 
     private func videoThumb(url: String) -> some View {
-        VideoThumbnailView(url: url, referer: refererFor(url))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
+        if platform == .bilibili, let cover = coverImages.first {
+            return AnyView(
+                ImageThumbnailView(url: cover, referer: refererFor(cover))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+            )
+        }
+        return AnyView(
+            VideoThumbnailView(url: url, referer: refererFor(url))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+        )
     }
 
     // MARK: - 保存逻辑
@@ -218,6 +239,11 @@ struct WebResultView: View {
            let host = u.host?.lowercased(),
            host.contains("xhscdn") || host.contains("xiaohongshu") {
             return "https://www.xiaohongshu.com"
+        }
+        if let u = URL(string: urlString),
+           let host = u.host?.lowercased(),
+           host.contains("hdslb") || host.contains("bilibili") {
+            return "https://www.bilibili.com"
         }
         return referer
     }
@@ -241,11 +267,11 @@ struct WebResultView: View {
     }
 
     private func saveAllImages() async {
-        guard !saving, !images.isEmpty else { return }
+        guard !saving, !coverImages.isEmpty else { return }
         saving = true
         var ok = 0
         var firstThumb: String?
-        for (i, url) in images.enumerated() {
+        for (i, url) in coverImages.enumerated() {
             do {
                 let local = try await VideoDownloadService.shared.download(
                     url, headers: refererHeaders(url), fileExtension: "jpg")
@@ -253,7 +279,7 @@ struct WebResultView: View {
                 if i == 0 { firstThumb = ThumbnailStore.thumbnailURL(fromImageAt: local) }
                 try? FileManager.default.removeItem(at: local)
                 ok += 1
-                await MainActor.run { statusMessage = "已保存 \(ok)/\(images.count) 张" }
+                await MainActor.run { statusMessage = "已保存 \(ok)/\(coverImages.count) 张" }
             } catch {
                 await MainActor.run { statusMessage = "第 \(ok+1) 张保存失败，已跳过" }
             }
@@ -334,6 +360,11 @@ private struct ImagePreviewCarousel: View {
            let host = u.host?.lowercased(),
            host.contains("xhscdn") || host.contains("xiaohongshu") {
             return "https://www.xiaohongshu.com"
+        }
+        if let u = URL(string: urlString),
+           let host = u.host?.lowercased(),
+           host.contains("hdslb") || host.contains("bilibili") {
+            return "https://www.bilibili.com"
         }
         return referer
     }
@@ -687,6 +718,8 @@ struct VideoDrawerView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var vm = VideoEditViewModel()
     @State private var exporting = false
+    @State private var savingVideo = false
+    @State private var saveVideoMsg: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -740,10 +773,25 @@ struct VideoDrawerView: View {
                         .padding(12)
                 }
 
-                FrameStripView(frames: vm.frames)
-                    .padding(.horizontal, 12)
+                if vm.duration < 10 {
+                    FrameStripView(frames: vm.frames)
+                        .padding(.horizontal, 12)
+                }
 
                 Spacer()
+
+                if let msg = saveVideoMsg {
+                    Text(msg)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.black)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.bottom, 6)
+                }
+
+                BrutalistButton(title: savingVideo ? "保存中…" : "保存视频", backgroundColor: BrutalistColors.green) {
+                    Task { await saveVideo() }
+                }
+                .padding(.horizontal, 20)
 
                 BrutalistButton(title: exporting ? "处理中…" : "转为实况图", backgroundColor: BrutalistColors.pink) {
                     Task { await confirm() }
@@ -765,6 +813,27 @@ struct VideoDrawerView: View {
         guard let result = await vm.confirm() else { return }
         dismiss()
         onConvert(result.0, result.1)
+    }
+
+    private func saveVideo() async {
+        guard !savingVideo else { return }
+        savingVideo = true
+        defer { savingVideo = false }
+        do {
+            let url: URL
+            switch source {
+            case .remote(let remote, let referer):
+                var headers: [String: String] = [:]
+                if let referer = referer, !referer.isEmpty { headers["Referer"] = referer }
+                url = try await VideoDownloadService.shared.download(remote, headers: headers)
+            case .local(let local):
+                url = local
+            }
+            try await PhotoLibraryService.shared.saveVideo(url: url)
+            await MainActor.run { saveVideoMsg = "已保存到相册" }
+        } catch {
+            await MainActor.run { saveVideoMsg = "保存失败：\(error.localizedDescription)" }
+        }
     }
 }
 

@@ -62,6 +62,22 @@ final class PhotoLibraryService {
         Logger.info("图片保存成功")
     }
 
+    /// 将视频文件保存到相册
+    func saveVideo(url: URL) async throws {
+        let status = await checkPermission()
+        guard status == .authorized || status == .limited else {
+            throw PhotoLibraryError.permissionDenied
+        }
+
+        Logger.info("开始保存视频到相册")
+
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+        }
+
+        Logger.info("视频保存成功")
+    }
+
     /// 打开系统相册
     func openPhotoLibrary() {
         guard let url = URL(string: "photos-redirect://") else { return }
