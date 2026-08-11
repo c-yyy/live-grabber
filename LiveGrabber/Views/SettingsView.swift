@@ -7,6 +7,7 @@ import UIKit
 struct AppInfo {
     static let author = "iccy"
     static let email = "cy_rs7@163.com"
+    static let avatarImageName = "AuthorAvatar"
     static let donationURL = ""            // 可选：外部支持主页链接
     static let donationImageName = "DonationQR"
     static let wechatImageName = "WeChatQR"
@@ -177,12 +178,16 @@ struct SettingsView: View {
                             VStack(alignment: .leading, spacing: 0) {
                                 // 作者
                                 HStack(spacing: 12) {
-                                    Image(systemName: "person.fill")
-                                        .font(.system(size: 16, weight: .black))
-                                        .foregroundColor(.black)
+                                    Image(AppInfo.avatarImageName)
+                                        .interpolation(.none)
+                                        .resizable()
+                                        .scaledToFill()
                                         .frame(width: 34, height: 34)
-                                        .background(BrutalistColors.yellow.opacity(0.35))
-                                        .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 4)
+                                                .stroke(.black, lineWidth: 2)
+                                        )
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(tr("settings.author"))
                                             .font(.system(size: 11))
@@ -260,6 +265,37 @@ struct SettingsView: View {
                                     }
                                 }
                                 .padding(.vertical, 10)
+                            }
+                            .padding(14)
+                            .background(.white)
+                            .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                        }
+                        .background(.white)
+                        .overlay(Rectangle().stroke(.black, lineWidth: 3))
+                        .background(Rectangle().fill(.black).offset(x: 4, y: 4))
+                        .padding(.trailing, 4)
+                        .padding(.bottom, 4)
+                        .padding(.horizontal, 20)
+
+                        // 使用统计
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "chart.bar")
+                                    .font(.system(size: 16, weight: .black))
+                                    .foregroundColor(.black)
+                                Text(tr("settings.usage"))
+                                    .font(.system(size: 16, weight: .black))
+                                    .foregroundColor(.black)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .background(BrutalistColors.yellow)
+                            .overlay(Rectangle().stroke(.black, lineWidth: 2))
+
+                            VStack(alignment: .leading, spacing: 10) {
+                                infoRow(title: tr("settings.first.use"), value: UsageStats.formattedFirstLaunchDate(locale: appLanguage))
+                                infoRow(title: tr("settings.usage.count"), value: "\(UsageStats.totalUsageCount)")
                             }
                             .padding(14)
                             .background(.white)

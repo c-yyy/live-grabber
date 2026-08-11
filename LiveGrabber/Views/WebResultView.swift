@@ -331,6 +331,7 @@ struct WebResultView: View {
                 appState.addHistory(HistoryItem(platform: .unknown, title: "图片", author: nil, coverURL: thumb))
                 statusMessage = "已保存 1 张图片"
             }
+            AnalyticsService.shared.track("save_image", payload: ["count": "1"])
         } catch {
             await MainActor.run { statusMessage = "保存失败：\(error.localizedDescription)" }
         }
@@ -359,6 +360,7 @@ struct WebResultView: View {
             appState.addHistory(HistoryItem(platform: .unknown, title: "图片 ×\(ok)", author: nil, coverURL: firstThumb))
             statusMessage = "共保存 \(ok) 张图片"
         }
+        AnalyticsService.shared.track("save_image", payload: ["count": "\(ok)"])
         saving = false
     }
 
@@ -902,6 +904,7 @@ struct VideoDrawerView: View {
             }
             try await PhotoLibraryService.shared.saveVideo(url: url)
             await MainActor.run { saveVideoMsg = "已保存到相册" }
+            AnalyticsService.shared.track("save_video")
         } catch {
             await MainActor.run { saveVideoMsg = "保存失败：\(error.localizedDescription)" }
         }

@@ -3,12 +3,18 @@ import SwiftUI
 @main
 struct LiveGrabberApp: App {
     @StateObject private var appState = AppState()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             HomeView()
                 .environmentObject(appState)
                 .preferredColorScheme(.light)
+                .onChange(of: scenePhase) { newPhase in
+                    if newPhase == .active {
+                        UsageStats.recordSession()
+                    }
+                }
         }
     }
 }

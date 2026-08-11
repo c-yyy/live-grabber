@@ -29,6 +29,10 @@
 "settings.donate" = "Support";
 "settings.donate.desc" = "Support the author to keep maintaining";
 
+"settings.usage" = "Usage Stats";
+"settings.first.use" = "First Use";
+"settings.usage.count" = "Total Opens";
+
 "settings.email.copied" = "Feedback email copied";
 "settings.ok" = "OK";
 

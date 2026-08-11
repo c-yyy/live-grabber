@@ -147,6 +147,7 @@ struct HomeView: View {
                 title: "解析",
                 backgroundColor: BrutalistColors.green
             ) {
+                AnalyticsService.shared.track("parse_link")
                 viewModel.openWebView()
             }
         }

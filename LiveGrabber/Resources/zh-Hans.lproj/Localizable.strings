@@ -29,6 +29,10 @@
 "settings.donate" = "小额打赏";
 "settings.donate.desc" = "支持作者继续维护";
 
+"settings.usage" = "使用统计";
+"settings.first.use" = "首次使用";
+"settings.usage.count" = "累计打开";
+
 "settings.email.copied" = "已复制反馈邮箱";
 "settings.ok" = "好的";
 

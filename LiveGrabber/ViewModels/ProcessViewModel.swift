@@ -236,6 +236,10 @@ final class ProcessViewModel: ObservableObject {
             appState.addHistory(HistoryItem(platform: platform, title: title, author: author, coverURL: cover))
 
             state = .success
+            AnalyticsService.shared.track("convert_live_photo", payload: [
+                "platform": platform.rawValue,
+                "title": title
+            ])
             Logger.info("Live Photo 保存完成")
         } catch let error as PhotoLibraryError {
             handleFailure(message: error.errorDescription ?? "保存失败", step: .saving)
