@@ -125,15 +125,17 @@ struct WebResultView: View {
                     .font(.system(size: 14, weight: .black))
                     .foregroundColor(.black)
                 Spacer()
-                BrutalistButton(
-                    title: saveImageTitle,
-                    backgroundColor: BrutalistColors.green,
-                    isEnabled: !saving,
-                    isLoading: saving
-                ) {
-                    Task { await saveAllImages() }
+                if !saving {
+                    Button(action: { Task { await saveAllImages() } }) {
+                        Text("全部保存")
+                            .font(.system(size: 12, weight: .black))
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(BrutalistColors.green)
+                            .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                    }
                 }
-                .padding(.horizontal, 4)
 
                 if saving && saveImageProgress > 0 {
                     ProgressView(value: saveImageProgress)
@@ -304,13 +306,6 @@ struct WebResultView: View {
             statusMessage = "共保存 \(ok) 张图片"
         }
         saving = false
-    }
-
-    private var saveImageTitle: String {
-        if saving {
-            return saveImageProgress > 0 ? "保存中 \(Int(saveImageProgress * 100))%" : "保存中…"
-        }
-        return "全部保存"
     }
 
     private func refererHeaders(_ urlString: String) -> [String: String] {
