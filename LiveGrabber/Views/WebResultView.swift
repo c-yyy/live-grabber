@@ -31,7 +31,7 @@ struct WebResultView: View {
     @State private var saving = false
     @State private var statusMessage: String?
     @State private var previewImage: String?
-    @State private var previewVideo: ParsedVideo?
+    @State private var previewVideo: VideoPreviewTarget?
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: 110, maximum: 160), spacing: 10)]
@@ -84,9 +84,10 @@ struct WebResultView: View {
                 onClose: { previewImage = nil }
             )
         }
-        .sheet(item: $previewVideo) { video in
+        .sheet(item: $previewVideo) { target in
             VideoDrawerView(
-                video: video,
+                video: target.video,
+                initialQualityIndex: target.qualityIndex,
                 onConvert: onConvert
             )
         }
@@ -170,7 +171,7 @@ struct WebResultView: View {
                                 .clipped()
                                 .overlay(Rectangle().stroke(.black, lineWidth: 2))
                             .contentShape(Rectangle())
-                            .onTapGesture { previewVideo = video }
+                            .onTapGesture { previewVideo = VideoPreviewTarget(video: video, qualityIndex: nil) }
 
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("视频 \(idx + 1)")
@@ -179,10 +180,10 @@ struct WebResultView: View {
                                 Text("点击封面可预览播放")
                                     .font(.system(size: 10, weight: .medium))
                                     .foregroundColor(.gray)
-                                Button {
-                                    previewVideo = video
-                                } label: {
-                                    Text("转为实况图")
+                            Button {
+                                previewVideo = VideoPreviewTarget(video: video, qualityIndex: nil)
+                            } label: {
+                                Text("转为实况图")
                                         .font(.system(size: 12, weight: .black))
                                         .foregroundColor(.black)
                                         .padding(.horizontal, 12)
@@ -194,7 +195,7 @@ struct WebResultView: View {
                             Spacer(minLength: 0)
                         }
 
-                        // 多清晰度下载行：每个清晰度可单独保存
+                        // 清晰度选择行：点击打开视频详情页并预选该清晰度，由用户在详情页手动下载
                         qualityRow(video: video)
                     }
                     .padding(10)
@@ -238,16 +239,17 @@ struct WebResultView: View {
         }
     }
 
-    /// 单条视频的「多清晰度下载」行：横向滚动展示各清晰度按钮，点击即下载保存到相册。
+    /// 单条视频的「清晰度选择」行：横向滚动展示各清晰度按钮，点击打开视频详情页并预选该清晰度，
+    /// 由用户在详情页手动「保存视频 / 转为实况图」，不再点按即静默保存到相册。
     private func qualityRow(video: ParsedVideo) -> some View {
         let qs = video.qualities.isEmpty
-            ? [VideoQuality(label: "下载", url: video.previewURL, fileSize: nil)]
+            ? [VideoQuality(label: "预览", url: video.previewURL, fileSize: nil)]
             : video.qualities
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(qs) { q in
+                ForEach(Array(qs.enumerated()), id: \.element.id) { i, q in
                     Button {
-                        Task { await saveQuality(q) }
+                        previewVideo = VideoPreviewTarget(video: video, qualityIndex: i)
                     } label: {
                         VStack(spacing: 2) {
                             Text(q.label)
@@ -264,28 +266,10 @@ struct WebResultView: View {
                         .background(BrutalistColors.green)
                         .overlay(Rectangle().stroke(.black, lineWidth: 2))
                     }
-                    .disabled(saving)
                 }
             }
             .padding(.horizontal, 2)
         }
-    }
-
-    /// 保存指定清晰度的视频到相册
-    private func saveQuality(_ q: VideoQuality) async {
-        guard !saving else { return }
-        saving = true
-        await MainActor.run { statusMessage = "正在保存 \(q.label)…" }
-        do {
-            let local = try await VideoDownloadService.shared.download(
-                q.url, headers: refererHeaders(q.url), fileExtension: "mp4")
-            try await PhotoLibraryService.shared.saveVideo(url: local)
-            try? FileManager.default.removeItem(at: local)
-            await MainActor.run { statusMessage = "已保存 \(q.label)" }
-        } catch {
-            await MainActor.run { statusMessage = "\(q.label) 保存失败：\(error.localizedDescription)" }
-        }
-        saving = false
     }
 
     private func videoThumb(url: String) -> some View {
@@ -372,6 +356,13 @@ struct WebResultView: View {
     }
 }
 
+/// 视频详情页打开目标：携带可选的初始清晰度下标（结果页点某清晰度时预选）。
+private struct VideoPreviewTarget: Identifiable {
+    let video: ParsedVideo
+    let qualityIndex: Int?
+    var id: String { video.id.uuidString }
+}
+
 // MARK: - 图片预览（左右滑动分页 + 编辑：缩放/旋转/裁剪）
 
 private struct ImagePreviewCarousel: View {
@@ -404,12 +395,18 @@ private struct ImagePreviewCarousel: View {
                             .overlay(Rectangle().stroke(.black, lineWidth: 2))
                     }
                     Spacer()
+                    Text("图片预览")
+                        .font(.system(size: 15, weight: .black))
+                        .foregroundColor(.black)
+                    Spacer()
                     Text("\(indexDisplay) / \(images.count)")
                         .font(.system(size: 12, weight: .black))
                         .foregroundColor(.black)
                 }
                 .padding(.horizontal, 14)
-                .padding(.top, 10)
+                .padding(.vertical, 10)
+                .background(BrutalistColors.yellow)
+                Divider().background(Color.black)
 
                 TabView(selection: $current) {
                     ForEach(images, id: \.self) { url in
@@ -818,14 +815,16 @@ struct VideoDrawerView: View {
     }
 
     /// 网页解析路径：传入带多清晰度的 ParsedVideo
-    init(video: ParsedVideo, onConvert: @escaping (URL, URL?) -> Void) {
+    /// - Parameter initialQualityIndex: 结果页点某清晰度时预选该下标；不传则用 preferredIndex（无水印优先→最高清）。
+    init(video: ParsedVideo, initialQualityIndex: Int? = nil, onConvert: @escaping (URL, URL?) -> Void) {
         self.video = video
         self.onConvert = onConvert
         self.baseSource = .remote(url: video.preferredURL, referer: video.referer)
         let qs = video.qualities.isEmpty
             ? [VideoQuality(label: "默认", url: video.previewURL, fileSize: nil)]
             : video.qualities
-        _selectedIndex = State(initialValue: Self.preferredIndex(in: qs))
+        let idx = initialQualityIndex.map { min(max($0, 0), qs.count - 1) } ?? Self.preferredIndex(in: qs)
+        _selectedIndex = State(initialValue: idx)
     }
 
     /// 本地/相册导入路径：无多清晰度，单条处理
