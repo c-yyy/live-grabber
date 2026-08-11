@@ -31,7 +31,7 @@ struct WebResultView: View {
     @State private var saving = false
     @State private var statusMessage: String?
     @State private var previewImage: String?
-    @State private var previewVideo: String?
+    @State private var previewVideo: ParsedVideo?
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: 110, maximum: 160), spacing: 10)]
@@ -84,9 +84,9 @@ struct WebResultView: View {
                 onClose: { previewImage = nil }
             )
         }
-        .sheet(item: $previewVideo) { url in
+        .sheet(item: $previewVideo) { video in
             VideoDrawerView(
-                source: .remote(url: url, referer: refererFor(url)),
+                video: video,
                 onConvert: onConvert
             )
         }
@@ -169,8 +169,8 @@ struct WebResultView: View {
                                 .frame(width: 90, height: 90)
                                 .clipped()
                                 .overlay(Rectangle().stroke(.black, lineWidth: 2))
-                                .contentShape(Rectangle())
-                                .onTapGesture { previewVideo = video.preferredURL }
+                            .contentShape(Rectangle())
+                            .onTapGesture { previewVideo = video }
 
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("视频 \(idx + 1)")
@@ -180,7 +180,7 @@ struct WebResultView: View {
                                     .font(.system(size: 10, weight: .medium))
                                     .foregroundColor(.gray)
                                 Button {
-                                    previewVideo = video.preferredURL
+                                    previewVideo = video
                                 } label: {
                                     Text("转为实况图")
                                         .font(.system(size: 12, weight: .black))
@@ -786,13 +786,79 @@ private struct ImageThumbnailView: View {
 // MARK: - 视频编辑抽屉（截取片段 + 抽帧选封面）
 
 struct VideoDrawerView: View {
-    let source: VideoEditSource
+    let video: ParsedVideo
     var onConvert: (URL, URL?) -> Void
+    /// 编辑来源模板：本地导入时为 .local（无多清晰度），网页解析时为 .remote（带 referer）
+    let baseSource: VideoEditSource
     @Environment(\.dismiss) private var dismiss
     @StateObject private var vm = VideoEditViewModel()
     @State private var exporting = false
     @State private var savingVideo = false
     @State private var saveVideoMsg: String?
+    /// 用户选中的清晰度（默认最高 / 无水印）
+    @State private var selectedIndex: Int = 0
+
+    /// 实际可用的清晰度列表：解析站未给出多清晰度时，回退为单条「默认」变体
+    private var effQualities: [VideoQuality] {
+        if video.qualities.isEmpty {
+            return [VideoQuality(label: "默认", url: video.previewURL, fileSize: nil)]
+        }
+        return video.qualities
+    }
+
+    /// 当前选中清晰度对应的编辑来源（用于下载/播放/转实况图）
+    private var currentSource: VideoEditSource {
+        let q = effQualities[selectedIndex]
+        switch baseSource {
+        case .local:
+            return baseSource
+        case .remote(_, let referer):
+            return .remote(url: q.url, referer: referer)
+        }
+    }
+
+    /// 网页解析路径：传入带多清晰度的 ParsedVideo
+    init(video: ParsedVideo, onConvert: @escaping (URL, URL?) -> Void) {
+        self.video = video
+        self.onConvert = onConvert
+        self.baseSource = .remote(url: video.preferredURL, referer: video.referer)
+        let qs = video.qualities.isEmpty
+            ? [VideoQuality(label: "默认", url: video.previewURL, fileSize: nil)]
+            : video.qualities
+        _selectedIndex = State(initialValue: Self.preferredIndex(in: qs))
+    }
+
+    /// 本地/相册导入路径：无多清晰度，单条处理
+    init(source: VideoEditSource, onConvert: @escaping (URL, URL?) -> Void) {
+        self.onConvert = onConvert
+        self.baseSource = source
+        switch source {
+        case .remote(let url, let referer):
+            self.video = ParsedVideo(previewURL: url, qualities: [], referer: referer)
+        case .local(let url):
+            self.video = ParsedVideo(previewURL: url.absoluteString, qualities: [], referer: nil)
+        }
+        _selectedIndex = State(initialValue: 0)
+    }
+
+    /// 默认选中：优先「无水印」变体，其次清晰度最高（同档取最后一个）。
+    private static func preferredIndex(in qs: [VideoQuality]) -> Int {
+        if let i = qs.firstIndex(where: { $0.label.contains("无水印") }) { return i }
+        var best = 0
+        var bestRank = Int.min
+        for (i, q) in qs.enumerated() {
+            let r = qualityRank(q.label)
+            if r > bestRank { bestRank = r; best = i }
+        }
+        return best
+    }
+
+    private static func qualityRank(_ label: String) -> Int {
+        if label.contains("超高清") || label.contains("原画") || label.contains("蓝光") { return 4000 }
+        let digits = label.components(separatedBy: CharacterSet(charactersIn: "0123456789").inverted).joined()
+        if let n = Int(digits), label.contains("p") { return n }
+        return 0
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -851,6 +917,10 @@ struct VideoDrawerView: View {
                         .padding(.horizontal, 12)
                 }
 
+                // 清晰度选择：默认最高（无水印优先），用户可切换
+                qualitySelector
+                    .padding(.top, 12)
+
                 Spacer()
 
                 if let msg = saveVideoMsg {
@@ -873,10 +943,49 @@ struct VideoDrawerView: View {
                 .padding(.bottom, 20)
             }
         }
-        .task { await vm.load(source: source) }
+        .task { await vm.load(source: currentSource) }
+        .onChange(of: selectedIndex) { _ in
+            Task { await vm.load(source: currentSource) }
+        }
         .onDisappear {
             vm.player?.pause()
             vm.player = nil
+        }
+    }
+
+    // MARK: - 清晰度选择
+
+    private var qualitySelector: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("选择清晰度")
+                .font(.system(size: 12, weight: .black))
+                .foregroundColor(.black)
+                .padding(.horizontal, 12)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Array(effQualities.enumerated()), id: \.element.id) { i, q in
+                        Button {
+                            selectedIndex = i
+                        } label: {
+                            VStack(spacing: 2) {
+                                Text(q.label)
+                                    .font(.system(size: 12, weight: .black))
+                                if let size = q.fileSize {
+                                    Text(size)
+                                        .font(.system(size: 9, weight: .medium))
+                                        .opacity(0.85)
+                                }
+                            }
+                            .foregroundColor(i == selectedIndex ? .white : .black)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(i == selectedIndex ? Color.black : Color.white)
+                            .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+            }
         }
     }
 
@@ -894,7 +1003,7 @@ struct VideoDrawerView: View {
         defer { savingVideo = false }
         do {
             let url: URL
-            switch source {
+            switch currentSource {
             case .remote(let remote, let referer):
                 var headers: [String: String] = [:]
                 if let referer = referer, !referer.isEmpty { headers["Referer"] = referer }
