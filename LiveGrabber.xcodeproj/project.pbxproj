@@ -76,7 +76,7 @@
 		E7D219DE8B83533DF83B3EF7 /* LiveGrabberApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveGrabberApp.swift; sourceTree = "<group>"; };
 		EBED59977072BE233C95DCEB /* ParseWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParseWebView.swift; sourceTree = "<group>"; };
 		EEF4C82FDE0B4D4CCB7843DC /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
-		F1D8403C9C10EB535F5D4F34 /* LiveGrabber.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LiveGrabber.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F1D8403C9C10EB535F5D4F34 /* LiveGrabber.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LiveGrabber.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F33E179AEF8001E5873B187C /* ThumbnailStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThumbnailStore.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -232,7 +232,6 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					A13015D6F73A95573C8F4F55 = {
-						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -329,7 +328,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = 2HVX3L24N3;
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_FILE = LiveGrabber/Resources/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -413,7 +412,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = 2HVX3L24N3;
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_FILE = LiveGrabber/Resources/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (

@@ -164,8 +164,8 @@ struct WebResultView: View {
                 ForEach(Array(videos.enumerated()), id: \.element.id) { idx, video in
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 12) {
-                            // 封面缩略图（点击预览播放）
-                            videoThumb(url: video.previewURL)
+                            // 封面缩略图（点击预览播放）；优先用已抓取到的真实直链（preferredURL），避免预览直链 403
+                            videoThumb(url: video.preferredURL)
                                 .frame(width: 90, height: 90)
                                 .clipped()
                                 .overlay(Rectangle().stroke(.black, lineWidth: 2))
