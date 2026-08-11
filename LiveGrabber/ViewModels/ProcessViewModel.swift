@@ -48,30 +48,14 @@ final class ProcessViewModel: ObservableObject {
             return
         }
 
-        guard let link = link, !link.isEmpty else {
+        guard !(link?.isEmpty ?? true) else {
             handleFailure(message: "缺少分享链接", step: .parsing)
             return
         }
 
-        do {
-            state = .parsing
-            failedStepIndex = ProcessState.parsing.stepIndex
-            progress = 0
-            let result = try await LinkParserService.shared.parse(
-                link: link,
-                domesticBaseURL: appState.domesticBackendURL,
-                overseasBaseURL: appState.overseasBackendURL
-            )
-            Logger.info("解析成功 platform=\(result.platform.rawValue) type=\(result.type.rawValue) live=\(result.livePhotos.count)")
-
-            parsedResult = result
-            selectedLiveIndex = 0
-            state = .preview
-        } catch let error as ParseError {
-            handleFailure(message: error.errorDescription ?? "解析失败", step: .parsing)
-        } catch {
-            handleFailure(message: error.localizedDescription, step: .parsing)
-        }
+        // 自建后端解析已废弃（用户不再自建后端解析服务），统一走网页解析直链路径。
+        // 若仍传入 link（理论上不会再发生），提示改用首页网页解析重试。
+        handleFailure(message: "该链接无法解析，请返回首页通过网页解析重试", step: .parsing)
     }
 
     /// 网页解析自动捕获的远程视频直链：下载 → 转 Live Photo → 保存（跳过解析/预览）。

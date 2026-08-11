@@ -33,10 +33,7 @@ struct HomeView: View {
             .onAppear { viewModel.checkClipboardOnAppear() }
             .keyboardDoneToolbar()
             .navigationDestination(isPresented: $viewModel.showProcess) {
-                if let link = viewModel.processLink {
-                    ProcessView(link: link, localVideoURL: nil, coverImageURL: viewModel.processCoverURL)
-                        .environmentObject(appState)
-                } else if let url = viewModel.processLocalURL {
+                if let url = viewModel.processLocalURL {
                     ProcessView(link: nil, localVideoURL: url, coverImageURL: viewModel.processCoverURL)
                         .environmentObject(appState)
                 }
