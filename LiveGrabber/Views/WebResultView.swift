@@ -9,7 +9,7 @@ import UIKit
 /// - 视频：列表展示，每项带封面缩略图（限制在固定容器内），点击封面**抽屉式预览播放**，并提供「转为实况图」入口。
 struct WebResultView: View {
     let images: [String]
-    let videos: [String]
+    let videos: [ParsedVideo]
     let referer: String?
     /// 来源平台，用于平台相关展示（如 bilibili 时图片部分即视频封面）
     let platform: Platform
@@ -160,43 +160,64 @@ struct WebResultView: View {
                 .foregroundColor(.black)
                 .padding(.horizontal, 16)
 
-            VStack(spacing: 10) {
-                ForEach(Array(videos.enumerated()), id: \.element) { idx, url in
-                    HStack(spacing: 12) {
-                        // 封面缩略图（限制在固定容器内，点击预览播放）
-                        videoThumb(url: url)
-                            .frame(width: 84, height: 84)
-                            .clipped()
-                            .overlay(Rectangle().stroke(.black, lineWidth: 2))
-                            .contentShape(Rectangle())
-                            .onTapGesture { previewVideo = url }
+            VStack(spacing: 12) {
+                ForEach(Array(videos.enumerated()), id: \.element.id) { idx, video in
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 12) {
+                            // 封面缩略图（点击预览播放）
+                            videoThumb(url: video.previewURL)
+                                .frame(width: 90, height: 90)
+                                .clipped()
+                                .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                                .contentShape(Rectangle())
+                                .onTapGesture { previewVideo = video.preferredURL }
 
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("视频 \(idx + 1)")
-                                .font(.system(size: 13, weight: .black))
-                                .foregroundColor(.black)
-                            Text("点击封面可预览播放")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundColor(.gray)
-                            Button {
-                                previewVideo = url
-                            } label: {
-                                Text("转为实况图")
-                                    .font(.system(size: 12, weight: .black))
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("视频 \(idx + 1)")
+                                    .font(.system(size: 13, weight: .black))
                                     .foregroundColor(.black)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(BrutalistColors.pink)
-                                    .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                                Text("点击封面可预览播放")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundColor(.gray)
+                                Button {
+                                    previewVideo = video.preferredURL
+                                } label: {
+                                    Text("转为实况图")
+                                        .font(.system(size: 12, weight: .black))
+                                        .foregroundColor(.black)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(BrutalistColors.pink)
+                                        .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                                }
                             }
+                            Spacer(minLength: 0)
                         }
-                        Spacer(minLength: 0)
+
+                        // 多清晰度下载行：每个清晰度可单独保存
+                        qualityRow(video: video)
                     }
                     .padding(10)
                     .background(.white)
                     .overlay(Rectangle().stroke(.black, lineWidth: 2))
                 }
             }
+            .padding(.horizontal, 16)
+
+            // 无水印提示：解析得到的视频均为去水印版本
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 14, weight: .black))
+                    .foregroundColor(.black)
+                Text("以上视频均为解析得到的无水印版本，可放心保存或转为实况图。")
+                    .font(.system(size: 11))
+                    .foregroundColor(BrutalistColors.gray)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(BrutalistColors.yellow.opacity(0.3))
+            .overlay(Rectangle().stroke(.black, lineWidth: 2))
             .padding(.horizontal, 16)
 
             // 视频编辑提示：选帧功能暂未开放，引导使用原生编辑
@@ -215,6 +236,56 @@ struct WebResultView: View {
             .overlay(Rectangle().stroke(.black, lineWidth: 2))
             .padding(.horizontal, 16)
         }
+    }
+
+    /// 单条视频的「多清晰度下载」行：横向滚动展示各清晰度按钮，点击即下载保存到相册。
+    private func qualityRow(video: ParsedVideo) -> some View {
+        let qs = video.qualities.isEmpty
+            ? [VideoQuality(label: "下载", url: video.previewURL, fileSize: nil)]
+            : video.qualities
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(qs) { q in
+                    Button {
+                        Task { await saveQuality(q) }
+                    } label: {
+                        VStack(spacing: 2) {
+                            Text(q.label)
+                                .font(.system(size: 11, weight: .black))
+                            if let size = q.fileSize {
+                                Text(size)
+                                    .font(.system(size: 9, weight: .medium))
+                                    .opacity(0.85)
+                            }
+                        }
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(BrutalistColors.green)
+                        .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                    }
+                    .disabled(saving)
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+    }
+
+    /// 保存指定清晰度的视频到相册
+    private func saveQuality(_ q: VideoQuality) async {
+        guard !saving else { return }
+        saving = true
+        await MainActor.run { statusMessage = "正在保存 \(q.label)…" }
+        do {
+            let local = try await VideoDownloadService.shared.download(
+                q.url, headers: refererHeaders(q.url), fileExtension: "mp4")
+            try await PhotoLibraryService.shared.saveVideo(url: local)
+            try? FileManager.default.removeItem(at: local)
+            await MainActor.run { statusMessage = "已保存 \(q.label)" }
+        } catch {
+            await MainActor.run { statusMessage = "\(q.label) 保存失败：\(error.localizedDescription)" }
+        }
+        saving = false
     }
 
     private func videoThumb(url: String) -> some View {

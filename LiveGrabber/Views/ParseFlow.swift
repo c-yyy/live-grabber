@@ -1,11 +1,47 @@
 import SwiftUI
 
+// MARK: - 视频清晰度变体
+
+/// 单个视频清晰度变体：解析站常提供多个清晰度供下载（如 540p / 720p / 1080p / 超高清）。
+struct VideoQuality: Identifiable, Equatable {
+    let id = UUID()
+    let label: String      // 清晰度标签：540p / 720p / 1080p / 超高清 / 无水印 / 默认
+    let url: String        // 该清晰度直链
+    let fileSize: String?  // 体积提示，如 "30.5MB"
+}
+
+/// 一条解析出的视频：预览/封面直链 + 多个清晰度下载变体 + 页面 referer。
+/// 封面取自预览直链（前端按帧抽图）；下载 / 转实况图优先用清晰度最高的变体。
+struct ParsedVideo: Identifiable {
+    let id = UUID()
+    let previewURL: String
+    let qualities: [VideoQuality]
+    let referer: String?
+
+    /// 转实况图 / 默认保存时优先使用的直链：
+    /// 优先「无水印」变体（解析站明确标注的去水印链接），其次清晰度最高，最后回退预览直链。
+    var preferredURL: String {
+        if let wm = qualities.first(where: { $0.label.contains("无水印") }) {
+            return wm.url
+        }
+        let best = qualities.max { qualityRank($0.label) < qualityRank($1.label) }
+        return best?.url ?? previewURL
+    }
+
+    private func qualityRank(_ label: String) -> Int {
+        if label.contains("超高清") || label.contains("原画") || label.contains("蓝光") { return 4000 }
+        let digits = label.components(separatedBy: CharacterSet(charactersIn: "0123456789").inverted).joined()
+        if let n = Int(digits), label.contains("p") { return n }
+        return 0
+    }
+}
+
 /// 解析到的媒体结果（图片直链 + 视频直链 + 页面 referer + 平台）。
 /// 用 `Identifiable` 包装，直接作为状态机数据，随展示一起提交，杜绝数据/展示标志异步同设导致的空值。
 struct MediaResult: Identifiable {
     let id = UUID()
     let images: [String]
-    let videos: [String]
+    let videos: [ParsedVideo]
     let referer: String?
     let platform: Platform
 }
@@ -84,7 +120,7 @@ struct WebParseFlow: View {
                 initialURL: URL(string: "https://dy.kukutool.com/")!,
                 prefillLink: prefillLink,
                 onMediaParsed: { images, videos, referer in
-                    let sig = images.joined(separator: "|") + "##" + videos.joined(separator: "|")
+                    let sig = images.joined(separator: "|") + "##" + videos.map(\.previewURL).joined(separator: "|")
                     guard sig != lastMediaSig else { return }
                     lastMediaSig = sig
                     flow.mediaResult = MediaResult(images: images, videos: videos, referer: referer, platform: detectedPlatform)

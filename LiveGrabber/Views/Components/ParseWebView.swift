@@ -9,8 +9,8 @@ import UIKit
 struct ParseWebView: View {
     let initialURL: URL
     let prefillLink: String?
-    /// 扫描到结果页的媒体列表时回调（图片直链 + 视频直链 + 页面 referer）
-    var onMediaParsed: ([String], [String], String?) -> Void = { _, _, _ in }
+    /// 扫描到结果页的媒体列表时回调（图片直链 + 视频条目 + 页面 referer）
+    var onMediaParsed: ([String], [ParsedVideo], String?) -> Void = { _, _, _ in }
     var onImport: () -> Void = {}
     var onClose: () -> Void = {}
     /// 隐藏模式：不展示工具栏，仅后台加载网页（供「后台解析、前台等待」流程使用）
@@ -101,8 +101,9 @@ final class WebViewStore: ObservableObject {
     @Published var webView: WKWebView?
 }
 
-/// 注入到网页的媒体扫描脚本：扫描结果页里的所有 <img> 与 <video> 直链，
-/// 去重后回传 App（仅在集合变化时回传一次），由原生页展示并供用户选择。
+/// 注入到网页的媒体扫描脚本：扫描结果页里的所有 <img> 直链与 <video> 直链，
+/// 并对每个 video 卡片额外抓取「多清晰度下载」按钮（href / data-url / data-src / onclick 中的直链 + 清晰度标签），
+/// 结构化回传 App（仅在集合变化时回传一次），由原生页展示并供用户选择。
 private let mediaScanScript = """
 (function(){
   if(window.__lgMediaInstalled) return;
@@ -122,9 +123,57 @@ private let mediaScanScript = """
     var path = p.pathname.toLowerCase();
     var ext = path.indexOf('.')>=0 ? path.split('.').pop() : '';
     return ['mp4','mov','m4v','webm'].indexOf(ext) >= 0
-        || /xhscdn\\.com|sns-video/i.test(p.host);
+        || /xhscdn\\.com|sns-video/i.test(p.host)
+        || /365yg\\.com|bytecdn|douyin|tiktok|muscdn|tos-cn/i.test(p.host);
   }
-  function scanDoc(doc, imgs, vids){
+  function nodeUrl(n){
+    if(!n || !n.getAttribute) return '';
+    var u = n.getAttribute('href') || n.getAttribute('data-url') || n.getAttribute('data-src') || n.getAttribute('data-link') || '';
+    if(!u){
+      var oc = n.getAttribute('onclick') || '';
+      var m = oc.match(/https?:\\/\\/[^\\s'"\\)]+/);
+      if(m) u = m[0];
+    }
+    if(!u){
+      var inner = n.querySelector && n.querySelector('[href],[data-url],[data-src]');
+      if(inner){ u = inner.getAttribute('href') || inner.getAttribute('data-url') || inner.getAttribute('data-src') || ''; }
+    }
+    return (u||'').replace(/['"\\)\\s]+$/,'');
+  }
+  function qualityLabel(txt){
+    var m = txt.match(/(\\d{3,4})\\s*p/); if(m) return m[1]+'p';
+    if(/超高清|原画|蓝光/.test(txt)) return '超高清';
+    if(/高清/.test(txt)) return '高清';
+    if(/标清/.test(txt)) return '标清';
+    if(/无水印/.test(txt)) return '无水印';
+    return null;
+  }
+  function fileSize(txt){
+    var m = txt.match(/\\(([\\d.]+\\s*MB)\\)/); return m ? m[1].trim() : null;
+  }
+  function findCard(el){
+    var c = el;
+    for(var i=0;i<6 && c;i++){
+      if(c.classList && (c.classList.contains('group')||c.classList.contains('relative')||c.classList.contains('card'))) return c;
+      c = c.parentElement;
+    }
+    return el.parentElement || el;
+  }
+  function extractQualities(card){
+    var out = []; var seen = {};
+    var nodes = card.querySelectorAll ? card.querySelectorAll('a,button') : [];
+    for(var i=0;i<nodes.length;i++){
+      var n = nodes[i];
+      var txt = ((n.textContent||'').replace(/\\s+/g,' ')).trim();
+      if(/复制|音频|提取音频|提取/.test(txt)) continue;   // 跳过「复制链接」「提取音频」等按钮
+      var url = nodeUrl(n);
+      if(!isVid(url)) continue;
+      if(seen[url]) continue; seen[url]=1;
+      out.push({label: qualityLabel(txt) || ('画质'+(out.length+1)), url:url, size: fileSize(txt)});
+    }
+    return out;
+  }
+  function scanDocImages(doc, imgs){
     if(!doc) return;
     var im = doc.images || [];
     for(var i=0;i<im.length;i++){
@@ -132,43 +181,54 @@ private let mediaScanScript = """
       var s = el.src || el.currentSrc || el.getAttribute('src');
       if(!isImg(s)) continue;
       var w = el.naturalWidth || el.width || el.clientWidth || 0;
-      if(w>0 && w<60) continue;            // 排除过小图标/UI
+      if(w>0 && w<60) continue;
       if(imgs.indexOf(s)<0) imgs.push(s);
     }
-    var vs = doc.querySelectorAll ? doc.querySelectorAll('video') : [];
-    for(var j=0;j<vs.length;j++){
-      var v = vs[j];
-      var src = v.src || v.currentSrc
-              || (v.querySelector && v.querySelector('source') ? v.querySelector('source').src : '')
-              || '';
-      if(!isVid(src)) continue;
-      if(src.indexOf('blob:')===0) continue;
-      if(vids.indexOf(src)<0) vids.push(src);
-    }
+  }
+  function pushVideo(items, v){
+    if(!v) return;
+    var src = v.src || v.currentSrc
+            || (v.querySelector && v.querySelector('source') ? v.querySelector('source').src : '')
+            || '';
+    if(!isVid(src) || src.indexOf('blob:')===0) return;
+    var qs = extractQualities(findCard(v));
+    if(qs.length===0) qs = [{label:'默认', url:src, size:null}];
+    items.push({preview: src, qualities: qs, referer: location.href});
   }
   function collect(){
-    var imgs = [], vids = [];
-    scanDoc(document, imgs, vids);
+    var imgs = [];
+    scanDocImages(document, imgs);
+    var items = [];
+    var vs = document.querySelectorAll ? document.querySelectorAll('video') : [];
+    for(var j=0;j<vs.length;j++){
+      pushVideo(items, vs[j]);
+    }
     try{
       var frames = document.querySelectorAll('iframe');
       for(var f=0; f<frames.length; f++){
         var d; try{ d = frames[f].contentDocument; }catch(e){ continue; }
-        if(d) scanDoc(d, imgs, vids);
+        if(d){
+          scanDocImages(d, imgs);
+          var ivs = d.querySelectorAll ? d.querySelectorAll('video') : [];
+          for(var k=0;k<ivs.length;k++){
+            pushVideo(items, ivs[k]);
+          }
+        }
       }
     }catch(e){}
-    return {images: imgs, videos: vids};
+    return {images: imgs, videoItems: items};
   }
   var lastSig = '';
   function tick(){
     var m = collect();
-    var sig = m.images.join('|') + '##' + m.videos.join('|');
+    var sig = m.images.join('|') + '##' + m.videoItems.map(function(it){return it.preview;}).join('|');
     if(sig === lastSig) return;
-    if(m.images.length === 0 && m.videos.length === 0) return;
+    if(m.images.length === 0 && m.videoItems.length === 0) return;
     lastSig = sig;
-    post('MEDIA images=' + m.images.length + ' videos=' + m.videos.length);
+    post('MEDIA images=' + m.images.length + ' videos=' + m.videoItems.length);
     try{
       window.webkit.messageHandlers.appCapture.postMessage({
-        type: 'media', images: m.images, videos: m.videos, referer: location.href
+        type: 'media', images: m.images, videoItems: m.videoItems, referer: location.href
       });
     }catch(e){}
   }
@@ -177,11 +237,25 @@ private let mediaScanScript = """
 })();
 """
 
+/// 将 JS 回传的单个视频字典转换为 ParsedVideo（含多清晰度变体）。
+private func parseVideoItem(_ dict: [String: Any]) -> ParsedVideo? {
+    guard let preview = dict["preview"] as? String, !preview.isEmpty else { return nil }
+    let referer = dict["referer"] as? String
+    let rawQualities = dict["qualities"] as? [[String: Any]] ?? []
+    let qualities: [VideoQuality] = rawQualities.compactMap { q in
+        guard let url = q["url"] as? String, !url.isEmpty else { return nil }
+        let label = (q["label"] as? String)?.trimmingCharacters(in: .whitespaces) ?? "默认"
+        let size = q["size"] as? String
+        return VideoQuality(label: label.isEmpty ? "默认" : label, url: url, fileSize: size)
+    }
+    return ParsedVideo(previewURL: preview, qualities: qualities, referer: referer)
+}
+
 struct WebViewRepresentable: UIViewRepresentable {
     let url: URL
     let prefillLink: String?
     let store: WebViewStore
-    let onMediaParsed: ([String], [String], String?) -> Void
+    let onMediaParsed: ([String], [ParsedVideo], String?) -> Void
 
     func makeCoordinator() -> WebViewCoordinator {
         WebViewCoordinator(onMediaParsed: onMediaParsed, prefillLink: prefillLink)
@@ -213,13 +287,13 @@ struct WebViewRepresentable: UIViewRepresentable {
 }
 
 final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-    let onMediaParsed: ([String], [String], String?) -> Void
+    let onMediaParsed: ([String], [ParsedVideo], String?) -> Void
     private var didPrefill = false
     private let prefillLink: String?
     /// 已回传的媒体集合签名，避免重复弹出原生页
     private var lastSig: String?
 
-    init(onMediaParsed: @escaping ([String], [String], String?) -> Void,
+    init(onMediaParsed: @escaping ([String], [ParsedVideo], String?) -> Void,
          prefillLink: String?) {
         self.onMediaParsed = onMediaParsed
         self.prefillLink = prefillLink
@@ -235,10 +309,11 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
         if message.name == "appCapture" {
             guard let dict = message.body as? [String: Any],
                   let type = dict["type"] as? String, type == "media",
-                  let images = dict["images"] as? [String],
-                  let videos = dict["videos"] as? [String] else { return }
+                  let images = dict["images"] as? [String] else { return }
+            let rawItems = dict["videoItems"] as? [[String: Any]] ?? []
             let referer = dict["referer"] as? String
-            let sig = images.joined(separator: "|") + "##" + videos.joined(separator: "|")
+            let videos = rawItems.compactMap { parseVideoItem($0) }
+            let sig = images.joined(separator: "|") + "##" + videos.map(\.previewURL).joined(separator: "|")
             guard sig != lastSig else { return }
             lastSig = sig
             print("[ParseWebView][Media] images=\(images.count) videos=\(videos.count) referer=\(referer ?? "")")
