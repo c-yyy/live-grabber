@@ -258,6 +258,40 @@ private let mediaScanScript = #"""
   // 供原生导航守卫回传被拦截的媒体直链（兜底：万一 JS 没拦住 location 跳转）
   window.__lgNavCapture = function(u){ capturedUrl(String(u)); };
 
+  // 供原生调用：在 WebView 自身上下文内发起媒体请求（自动携带 WebView 的 Cookie / 会话态），
+  // 以 base64 分块回传字节流，彻底绕开原生 URLSession / AVPlayer 因缺失鉴权上下文（签名 URL、站点会话 Cookie 等）导致的 403。
+  function _lgBytesToBase64(bytes){
+    var bin = '';
+    var chunk = 0x8000;
+    for(var i=0;i<bytes.length;i+=chunk){ bin += String.fromCharCode.apply(null, bytes.subarray(i, i+chunk)); }
+    return btoa(bin);
+  }
+  window.__lgFetchMedia = function(urlStr, referer, tag){
+    try{
+      var headers = {};
+      if(referer) headers['Referer'] = referer;
+      fetch(urlStr, { method:'GET', headers: headers, credentials:'include' })
+        .then(function(resp){
+          if(!resp.ok){ window.webkit.messageHandlers.lgMedia.postMessage({tag:tag, error:'HTTP '+resp.status}); return; }
+          var total = parseInt((resp.headers && resp.headers.get) ? resp.headers.get('content-length') : '0', 10) || 0;
+          window.webkit.messageHandlers.lgMedia.postMessage({tag:tag, total:total});
+          var reader = resp.body.getReader();
+          var received = 0;
+          function pump(){
+            return reader.read().then(function(result){
+              if(result.done){ window.webkit.messageHandlers.lgMedia.postMessage({tag:tag, done:true, received:received}); return; }
+              received += result.value.length;
+              var b64 = _lgBytesToBase64(result.value);
+              window.webkit.messageHandlers.lgMedia.postMessage({tag:tag, chunk:b64, received:received});
+              return pump();
+            });
+          }
+          return pump();
+        })
+        .catch(function(err){ window.webkit.messageHandlers.lgMedia.postMessage({tag:tag, error:String(err)}); });
+    }catch(e){ window.webkit.messageHandlers.lgMedia.postMessage({tag:tag, error:String(e)}); }
+  };
+
   function qualityLabel(txt){
     var m = txt.match(/(\d{3,4})\s*p/); if(m) return m[1]+'p';
     if(/超高清|原画|蓝光/.test(txt)) return '超高清';
@@ -429,12 +463,15 @@ struct WebViewRepresentable: UIViewRepresentable {
         config.userContentController.addUserScript(flagScript)
         config.userContentController.add(context.coordinator, name: "appDebug")
         config.userContentController.add(context.coordinator, name: "appCapture")
+        config.userContentController.add(context.coordinator, name: "lgMedia")
         let wv = WKWebView(frame: .zero, configuration: config)
         // 伪装成移动端 Safari，避免被站点识别成 WebView 而拦截
         wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1"
         wv.navigationDelegate = context.coordinator
         wv.allowsBackForwardNavigationGestures = true
         store.webView = wv
+        // 记录 WebView 引用，供原生在原生请求失败时通过 WebView 自身上下文取流（携带其会话 Cookie，最贴近浏览器）
+        MediaFetchBridge.shared.webView = wv
         return wv
     }
 
@@ -471,6 +508,12 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "appDebug" {
             print("[ParseWebView][JS] \(message.body)")
+            return
+        }
+        if message.name == "lgMedia" {
+            if let dict = message.body as? [String: Any] {
+                MediaFetchBridge.shared.handle(message: dict)
+            }
             return
         }
         if message.name == "appCapture" {

@@ -948,11 +948,14 @@ struct VideoDrawerView: View {
                 }
                 .padding(.horizontal, 20)
 
-                BrutalistButton(title: exporting ? "处理中…" : "转为实况图", backgroundColor: BrutalistColors.pink) {
-                    Task { await confirm() }
+                // 仅当视频时长 ≤ 5 秒才提供「转为实况图」（超过 5 秒的实况图无意义），更长视频仅保留保存
+                if vm.duration <= 5 {
+                    BrutalistButton(title: exporting ? "处理中…" : "转为实况图", backgroundColor: BrutalistColors.pink) {
+                        Task { await confirm() }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 20)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 20)
             }
         }
         .task { await vm.load(source: currentSource) }

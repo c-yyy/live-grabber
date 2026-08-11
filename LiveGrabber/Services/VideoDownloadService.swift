@@ -1,4 +1,5 @@
 import Foundation
+import WebKit
 
 /// 视频下载错误
 enum DownloadError: LocalizedError {
@@ -139,5 +140,114 @@ struct VideoDownloadService {
 
         Logger.info("已下载到: \(tmpURL.lastPathComponent)")
         return tmpURL
+    }
+}
+
+/// 通过隐藏 WebView 自身的 `fetch` 拉取媒体字节流（自动携带 WebView 的 Cookie / 会话态），
+/// 以 base64 分块回传、原生边收边写文件，彻底绕开原生 `URLSession` / `AVPlayer`
+/// 因缺失鉴权上下文（签名 URL、站点会话 Cookie、Origin 等）导致的 403。
+/// 仅当原生请求（带 Referer + Cookie）仍失败时才作为兜底使用。
+final class MediaFetchBridge: NSObject {
+    static let shared = MediaFetchBridge()
+    /// 隐藏 WebView 引用（由 ParseWebView.makeUIView 设置），取流必须在其上下文内发起
+    weak var webView: WKWebView?
+    private var pending: [String: PendingFetch] = [:]
+    private let lock = NSLock()
+
+    struct PendingFetch {
+        let tempURL: URL
+        let handle: FileHandle
+        var total: Int64
+        var received: Int64
+        let onProgress: ((Double) -> Void)?
+        let completion: (Result<URL, Error>) -> Void
+    }
+
+    /// 在 WebView 上下文内取流并写入本地临时文件。
+    /// - Parameters:
+    ///   - url: 媒体直链
+    ///   - referer: 原页面 referer（透传给 WebView fetch 的 Referer 头）
+    ///   - onProgress: 0~1 进度
+    ///   - completion: 成功返回本地文件 URL，失败返回错误
+    func fetch(url: String,
+               referer: String?,
+               onProgress: ((Double) -> Void)? = nil,
+               completion: @escaping (Result<URL, Error>) -> Void) {
+        guard let wv = webView else {
+            completion(.failure(NSError(domain: "MediaFetch", code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "解析页已关闭，请返回重试"])))
+            return
+        }
+        let tag = UUID().uuidString
+        let tmpURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension("mp4")
+        FileManager.default.createFile(atPath: tmpURL.path, contents: nil)
+        guard let handle = try? FileHandle(forWritingTo: tmpURL) else {
+            completion(.failure(NSError(domain: "MediaFetch", code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "无法创建临时文件"])))
+            return
+        }
+        pending[tag] = PendingFetch(tempURL: tmpURL, handle: handle, total: 0,
+                                    received: 0, onProgress: onProgress, completion: completion)
+
+        let js = "try{ window.__lgFetchMedia(\(url.jsLiteral), \((referer ?? "").jsLiteral), '\(tag)'); }catch(e){ window.webkit.messageHandlers.lgMedia.postMessage({tag:'\(tag)', error:String(e)}); }"
+        wv.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    /// 接收 WebView 回传的分块消息（base64 chunk / 进度 total / 结束 done / 错误 error）
+    func handle(message: [String: Any]) {
+        guard let tag = message["tag"] as? String else { return }
+        lock.lock()
+        guard var p = pending[tag] else { lock.unlock(); return }
+
+        if let total = message["total"] as? Int64, total > 0 { p.total = total }
+
+        if let error = message["error"] as? String {
+            pending.removeValue(forKey: tag)
+            lock.unlock()
+            try? p.handle.close()
+            p.completion(.failure(NSError(domain: "MediaFetch", code: -2,
+                userInfo: [NSLocalizedDescriptionKey: "WebView 取流失败：\(error)"])))
+            return
+        }
+
+        if let chunk = message["chunk"] as? String,
+           let data = Data(base64Encoded: chunk) {
+            try? p.handle.write(contentsOf: data)
+            p.received += Int64(data.count)
+        }
+        if let received = message["received"] as? Int64 { p.received = received }
+
+        if message["done"] as? Bool == true {
+            let finalURL = p.tempURL
+            let prog = p.onProgress
+            pending.removeValue(forKey: tag)
+            lock.unlock()
+            try? p.handle.close()
+            prog?(1)
+            p.completion(.success(finalURL))
+        } else {
+            let prog = p.onProgress
+            let total = p.total
+            let received = p.received
+            pending[tag] = p
+            lock.unlock()
+            let ratio = total > 0 ? min(1, Double(received) / Double(total)) : 0
+            prog?(ratio)
+        }
+    }
+}
+
+extension String {
+    /// 转义为单引号包裹的 JS 字符串字面量（处理反斜杠 / 单引号 / 控制字符）
+    var jsLiteral: String {
+        let escaped = self
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "'", with: "\\'")
+            .replacingOccurrences(of: "\n", with: "\\n")
+            .replacingOccurrences(of: "\r", with: "\\r")
+            .replacingOccurrences(of: "\t", with: "\\t")
+        return "'\(escaped)'"
     }
 }
