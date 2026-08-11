@@ -4,7 +4,7 @@ import UIKit
 
 /// 视频编辑来源：远程直链（需下载）或本地文件。
 enum VideoEditSource {
-    case remote(url: String, referer: String?, fileSize: String? = nil)
+    case remote(url: String, referer: String?)
     case local(URL)
 }
 
@@ -46,43 +46,34 @@ final class VideoEditViewModel: ObservableObject {
 
         do {
             switch source {
-            case .remote(let remote, let referer, let fileSize):
+            case .remote(let remote, let referer):
                 var headers: [String: String] = ["User-Agent": VideoDownloadService.mobileUserAgent]
                 if let referer = referer, !referer.isEmpty { headers["Referer"] = referer }
                 remoteURLString = remote
                 remoteHeaders = headers
 
-                // 判断是否需要自动播放：解析站已给文件大小时，>10MB 不自动播放；
-                // 未给大小时无法快速判断，默认不自动播放（封面占位，点击才加载），避免自动加载超时。
-                let bytes = fileSize.flatMap { Self.parseFileSize($0) }
-                let tenMB: Int64 = 10 * 1024 * 1024
-                let autoPlay = bytes.map { $0 <= tenMB } ?? false
+                guard let url = URL(string: remote) else { throw DownloadError.invalidURL }
 
-                if autoPlay {
-                    guard let url = URL(string: remote) else { throw DownloadError.invalidURL }
-                    // 关键优化：不再整段下载，直接拿远程直链做 AVURLAsset 流式播放
-                    let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-                    let cm = try await asset.load(.duration)
-                    duration = CMTimeGetSeconds(cm)
+                // 关键优化：不再整段下载，直接拿远程直链做 AVURLAsset 流式播放
+                let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+                let cm = try await asset.load(.duration)
+                duration = CMTimeGetSeconds(cm)
 
-                    let item = AVPlayerItem(asset: asset)
-                    let p = AVPlayer(playerItem: item)
-                    p.automaticallyWaitsToMinimizeStalling = false
-                    player = p
+                let item = AVPlayerItem(asset: asset)
+                let p = AVPlayer(playerItem: item)
+                p.automaticallyWaitsToMinimizeStalling = false
+                player = p
 
-                    state = .ready
+                // 立即进入就绪态：播放器秒出并开始流式播放，不再等待整段下载
+                state = .ready
 
-                    let dur = duration
-                    if dur > 0 {
-                        Task.detached(priority: .utility) { [weak self] in
-                            let imgs = Self.extractFrames(from: asset, duration: dur, count: 15)
-                            await MainActor.run { self?.frames = imgs }
-                        }
+                // 抽帧在后台异步完成（仅 <10s 视频展示平铺），不阻塞播放器展示
+                let dur = duration
+                if dur > 0 {
+                    Task.detached(priority: .utility) { [weak self] in
+                        let imgs = Self.extractFrames(from: asset, duration: dur, count: 15)
+                        await MainActor.run { self?.frames = imgs }
                     }
-                } else {
-                    // 长视频 / 大视频 / 未知大小：不自动加载播放，仅封面占位，等待用户点击播放
-                    duration = 0
-                    state = .ready
                 }
 
             case .local(let local):
@@ -130,55 +121,12 @@ final class VideoEditViewModel: ObservableObject {
         return result
     }
 
-    /// 用户点击封面后才真正加载并播放（避免长/大视频自动加载导致的超时与长等待）
-    func startPlayback() {
-        guard player == nil else { player?.play(); return }
-        guard let remote = remoteURLString, let url = URL(string: remote) else { return }
-        let headers = remoteHeaders
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-        Task {
-            do {
-                let cm = try await asset.load(.duration)
-                let dur = CMTimeGetSeconds(cm)
-                let item = AVPlayerItem(asset: asset)
-                let p = AVPlayer(playerItem: item)
-                p.automaticallyWaitsToMinimizeStalling = false
-                duration = dur
-                player = p
-                p.play()
-            } catch {
-                errorMessage = error.localizedDescription
-                state = .error
-            }
-        }
-    }
-
-    /// 解析文件大小字符串（如 "12.3MB" / "5.6M" / "1024KB"）→ 字节数
-    private nonisolated static func parseFileSize(_ text: String) -> Int64? {
-        let pattern = #"(\d+(?:\.\d+)?)\s*(KB|MB|GB|TB|K|M|G|T)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              let numRange = Range(match.range(at: 1), in: text),
-              let unitRange = Range(match.range(at: 2), in: text),
-              let num = Double(text[numRange]) else { return nil }
-        let unit = text[unitRange].uppercased()
-        let mult: Int64
-        switch unit {
-        case "KB", "K": mult = 1024
-        case "MB", "M": mult = 1024 * 1024
-        case "GB", "G": mult = 1024 * 1024 * 1024
-        case "TB", "T": mult = 1024 * 1024 * 1024 * 1024
-        default: return nil
-        }
-        return Int64(num * Double(mult))
-    }
-
     /// 下载当前来源到本地（带进度回调），供「保存视频」展示进度
     func downloadCurrent(_ source: VideoEditSource) async throws -> URL {
         let remote: String
         let headers: [String: String]
         switch source {
-        case .remote(let url, let referer, _):
+        case .remote(let url, let referer):
             remote = url
             var h: [String: String] = ["User-Agent": VideoDownloadService.mobileUserAgent]
             if let referer = referer, !referer.isEmpty { h["Referer"] = referer }

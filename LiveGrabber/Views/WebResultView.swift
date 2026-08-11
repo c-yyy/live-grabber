@@ -809,8 +809,8 @@ struct VideoDrawerView: View {
         switch baseSource {
         case .local:
             return baseSource
-        case .remote(_, let referer, _):
-            return .remote(url: q.url, referer: referer, fileSize: q.fileSize)
+        case .remote(_, let referer):
+            return .remote(url: q.url, referer: referer)
         }
     }
 
@@ -832,7 +832,7 @@ struct VideoDrawerView: View {
         self.onConvert = onConvert
         self.baseSource = source
         switch source {
-        case .remote(let url, let referer, _):
+        case .remote(let url, let referer):
             self.video = ParsedVideo(previewURL: url, qualities: [], referer: referer)
         case .local(let url):
             self.video = ParsedVideo(previewURL: url.absoluteString, qualities: [], referer: nil)
@@ -909,23 +909,6 @@ struct VideoDrawerView: View {
                         .aspectRatio(16 / 9, contentMode: .fit)
                         .background(Color.black)
                         .padding(12)
-                } else {
-                    // 封面占位 + 点击播放：长 / 大视频不自动加载，避免准备超时
-                    Button {
-                        vm.startPlayback()
-                    } label: {
-                        ZStack {
-                            coverPlaceholder
-                            Image(systemName: "play.circle.fill")
-                                .font(.system(size: 54, weight: .black))
-                                .foregroundColor(.white)
-                                .shadow(radius: 4)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .aspectRatio(16 / 9, contentMode: .fit)
-                        .background(Color.black)
-                        .padding(12)
-                    }
                 }
 
                 if vm.duration < 10 {
@@ -974,17 +957,6 @@ struct VideoDrawerView: View {
         .onDisappear {
             vm.player?.pause()
             vm.player = nil
-        }
-    }
-
-    // MARK: - 封面占位
-
-    @ViewBuilder
-    private var coverPlaceholder: some View {
-        if let cover = video.coverURL, !cover.isEmpty {
-            RemoteImageView(url: cover, referer: video.referer)
-        } else {
-            VideoThumbnailView(url: video.preferredURL, referer: video.referer)
         }
     }
 
@@ -1043,45 +1015,6 @@ struct VideoDrawerView: View {
             AnalyticsService.shared.track("save_video")
         } catch {
             await MainActor.run { saveVideoMsg = "保存失败：\(error.localizedDescription)" }
-        }
-    }
-}
-
-/// 带移动端 UA + Referer 加载远程封面图（解析站封面常需 Referer，AsyncImage 无法附带会 403）
-struct RemoteImageView: View {
-    let url: String
-    let referer: String?
-    @State private var image: UIImage?
-    @State private var failed = false
-
-    var body: some View {
-        Group {
-            if let image = image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else if failed {
-                Color.black
-            } else {
-                ProgressView()
-                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
-            }
-        }
-        .task { await load() }
-    }
-
-    private func load() async {
-        guard let u = URL(string: url), image == nil else { return }
-        var req = URLRequest(url: u)
-        req.setValue(VideoDownloadService.mobileUserAgent, forHTTPHeaderField: "User-Agent")
-        if let referer = referer, !referer.isEmpty {
-            req.setValue(referer, forHTTPHeaderField: "Referer")
-        }
-        if let (data, _) = try? await URLSession.shared.data(for: req),
-           let img = UIImage(data: data) {
-            await MainActor.run { image = img }
-        } else {
-            await MainActor.run { failed = true }
         }
     }
 }
