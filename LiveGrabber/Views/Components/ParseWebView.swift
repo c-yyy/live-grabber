@@ -392,7 +392,8 @@ struct WebViewRepresentable: UIViewRepresentable {
     let hidden: Bool
 
     func makeCoordinator() -> WebViewCoordinator {
-        WebViewCoordinator(onMediaParsed: onMediaParsed, prefillLink: prefillLink)
+        WebViewCoordinator(onMediaParsed: onMediaParsed, prefillLink: prefillLink,
+                           hidden: hidden, baseHost: url.host ?? "")
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -429,11 +430,19 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
     private let prefillLink: String?
     /// 已回传的媒体集合签名，避免重复弹出原生页
     private var lastSig: String?
+    /// 是否后台隐藏模式：隐藏模式下拦截一切离开主域的跨域导航，避免自动点击按钮跳到广告/下载中转页后 DOM 变空白
+    private let hidden: Bool
+    /// 解析主域（如 "dy.kukutool.com"）：隐藏模式下仅允许该域（含子域）内的导航
+    private let baseHost: String
 
     init(onMediaParsed: @escaping ([String], [ParsedVideo], String?) -> Void,
-         prefillLink: String?) {
+         prefillLink: String?,
+         hidden: Bool,
+         baseHost: String) {
         self.onMediaParsed = onMediaParsed
         self.prefillLink = prefillLink
+        self.hidden = hidden
+        self.baseHost = baseHost
     }
 
     // MARK: - WKScriptMessageHandler（接收诊断 / 媒体列表）
@@ -467,7 +476,8 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
     /// 拦截导航到裸媒体文件 / 视频 CDN：自动点击下载/复制按钮可能触发 `location.href=直链` 或 a 默认跳转，
     /// 这里直接取消，避免隐藏 WebView 离开解析页（直链已由 JS 拦截抓取）。
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if let url = navigationAction.request.url, Self.isMediaNavigation(url) {
+        guard let url = navigationAction.request.url else { decisionHandler(.allow); return }
+        if Self.isMediaNavigation(url) {
             // 直链被导航守卫拦截，但需把 URL 回传给 JS 收集（自动点击可能经由 location 跳转触发真实直链）
             if let data = try? JSONSerialization.data(withJSONObject: [url.absoluteString]),
                let arrStr = String(data: data, encoding: .utf8), arrStr.count >= 2 {
@@ -476,6 +486,17 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
                 webView.evaluateJavaScript(js, completionHandler: nil)
             }
             decisionHandler(.cancel)
+            return
+        }
+        if hidden {
+            // 后台解析模式：除已知媒体直链外，再拦截一切离开解析主域的跨域导航
+            // （自动点击「下载」按钮可能跳到下载中转页 / 广告页，跳走后 DOM 变空白会回传空结果覆盖真实结果）。
+            // 子资源（图片 / 脚本）加载走资源加载代理而非导航代理，不受影响。
+            if let host = url.host, !baseHost.isEmpty, host.hasSuffix(baseHost) {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
             return
         }
         decisionHandler(.allow)
