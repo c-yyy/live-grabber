@@ -84,6 +84,12 @@ struct WebParseFlow: View {
                 initialURL: URL(string: "https://dy.kukutool.com/")!,
                 prefillLink: prefillLink,
                 onMediaParsed: { images, videos, referer in
+                    // 质量门控：已有含视频的有效结果时，忽略「视频消失」的降级回传。
+                    // 后台 WebView 偶发跨域跳转 / 页面重载会导致 DOM 变空白（仅一张占位图、无视频），
+                    // 这种回传不应覆盖用户已看到的真实结果页（ceee6d9 兜底层修复）。
+                    if let existing = flow.mediaResult, existing.videos.count > 0, videos.count == 0 {
+                        return
+                    }
                     let sig = images.joined(separator: "|") + "##" + videos.joined(separator: "|")
                     guard sig != lastMediaSig else { return }
                     lastMediaSig = sig

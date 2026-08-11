@@ -26,7 +26,8 @@ struct ParseWebView: View {
                     url: initialURL,
                     prefillLink: prefillLink,
                     store: store,
-                    onMediaParsed: onMediaParsed
+                    onMediaParsed: onMediaParsed,
+                    hidden: hidden
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -55,7 +56,8 @@ struct ParseWebView: View {
                         url: initialURL,
                         prefillLink: prefillLink,
                         store: store,
-                        onMediaParsed: onMediaParsed
+                        onMediaParsed: onMediaParsed,
+                        hidden: hidden
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -182,9 +184,12 @@ struct WebViewRepresentable: UIViewRepresentable {
     let prefillLink: String?
     let store: WebViewStore
     let onMediaParsed: ([String], [String], String?) -> Void
+    /// 是否后台隐藏模式：隐藏模式下拦截一切离开解析主域的跨域导航（ceee6d9 修复）
+    let hidden: Bool
 
     func makeCoordinator() -> WebViewCoordinator {
-        WebViewCoordinator(onMediaParsed: onMediaParsed, prefillLink: prefillLink)
+        WebViewCoordinator(onMediaParsed: onMediaParsed, prefillLink: prefillLink,
+                           hidden: hidden, baseHost: url.host ?? "")
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -218,11 +223,19 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
     private let prefillLink: String?
     /// 已回传的媒体集合签名，避免重复弹出原生页
     private var lastSig: String?
+    /// 是否后台隐藏模式：隐藏模式下拦截一切离开主域的跨域导航，避免自动点击按钮跳到广告/下载中转页后 DOM 变空白（ceee6d9 修复）
+    private let hidden: Bool
+    /// 解析主域（如 "dy.kukutool.com"）：隐藏模式下仅允许该域（含子域）内的导航
+    private let baseHost: String
 
     init(onMediaParsed: @escaping ([String], [String], String?) -> Void,
-         prefillLink: String?) {
+         prefillLink: String?,
+         hidden: Bool,
+         baseHost: String) {
         self.onMediaParsed = onMediaParsed
         self.prefillLink = prefillLink
+        self.hidden = hidden
+        self.baseHost = baseHost
     }
 
     // MARK: - WKScriptMessageHandler（接收诊断 / 媒体列表）
@@ -249,6 +262,24 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
     }
 
     // MARK: - 自动填入并触发解析（best-effort + 诊断回传）
+
+    // MARK: - WKNavigationDelegate（导航拦截）
+
+    /// 拦截导航：后台隐藏模式下，除解析主域（含子域）内的导航一律取消，
+    /// 避免自动点击「下载」按钮跳到下载中转页 / 广告页后 DOM 变空白（约 1 秒后空白页被扫描到，
+    /// 仅一张占位图、无视频，回传空结果覆盖真实结果）。子资源（图片 / 脚本）走资源加载代理而非导航代理，不受影响。
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else { decisionHandler(.allow); return }
+        if hidden {
+            if let host = url.host, !baseHost.isEmpty, host.hasSuffix(baseHost) {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
+            return
+        }
+        decisionHandler(.allow)
+    }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
         guard let link = prefillLink, !link.isEmpty, !didPrefill else { return }
