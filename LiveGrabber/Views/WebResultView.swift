@@ -689,9 +689,9 @@ private struct VideoThumbnailView: View {
             failed = true
             return
         }
-        var headers: [String: String] = [:]
+        var headers: [String: String] = ["User-Agent": VideoDownloadService.mobileUserAgent]
         if let r = referer, !r.isEmpty { headers["Referer"] = r }
-        let options = headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers]
+        let options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": headers]
         let asset = AVURLAsset(url: u, options: options)
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true

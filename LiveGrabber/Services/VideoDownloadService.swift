@@ -17,6 +17,10 @@ enum DownloadError: LocalizedError {
 
 /// 视频下载服务：把后端返回的直链下载到本地临时文件
 struct VideoDownloadService {
+    /// 与内嵌 WebView 一致的移动端 Safari UA：抖音 / 快手等 CDN 会校验 UA，
+    /// 原生 URLSession 默认 UA 会被判为异常请求而返回 403，必须伪装成移动端 Safari。
+    static let mobileUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1"
+
     static let shared = VideoDownloadService()
     private let session: URLSession
 
@@ -24,6 +28,8 @@ struct VideoDownloadService {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 300
+        // 所有原生下载统一带上移动端 Safari UA（见上方说明），调用方只需额外传 Referer。
+        config.httpAdditionalHeaders = ["User-Agent": Self.mobileUserAgent]
         self.session = URLSession(configuration: config)
     }
 

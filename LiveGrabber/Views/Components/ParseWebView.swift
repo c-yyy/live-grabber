@@ -206,17 +206,55 @@ private let mediaScanScript = #"""
     var _wt = navigator.clipboard.writeText.bind(navigator.clipboard);
     navigator.clipboard.writeText = function(t){ capturedUrl(String(t)); return _wt(t); };
   }catch(e){}
-  // 拦截 a.click 与 window.open（只抓取 href，不真正触发下载 / 跳转，避免 WebView 离开解析页）
+  // 拦截 a.click 与 window.open：仅后台（隐藏）模式拦截媒体直链并阻止跳转；其余情况正常放行，避免破坏站点导航
   try{
     var _anchorClick = HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click = function(){
       var href = this.href || this.getAttribute('href') || '';
-      if(href && /https?:/.test(href)) capturedUrl(href);
-      return;
+      if(window.__lgAllowReveal === true && href && /https?:/.test(href) && isVid(href)){ capturedUrl(href); return; }
+      return _anchorClick.apply(this, arguments);
     };
     var _openw = window.open;
-    window.open = function(u){ if(u && /https?:/.test(String(u))) capturedUrl(String(u)); return null; };
+    window.open = function(u){
+      var s = String(u || '');
+      if(window.__lgAllowReveal === true && s && /https?:/.test(s) && isVid(s)){ capturedUrl(s); return null; }
+      return _openw.apply(window, arguments);
+    };
   }catch(e){}
+
+  // 拦截 location 跳转 / 赋值：部分站点「下载」按钮直接 location.href = 直链（或 assign / replace），
+  // 旧逻辑只拦了 a.click / window.open，漏掉这条路径，导致真实直链被导航守卫取消而抓取不到。
+  // 同样仅在后台（隐藏）模式拦截，可见模式保持站点原生行为。
+  try{
+    var _locHref = Object.getOwnPropertyDescriptor(window.Location.prototype, 'href');
+    if(_locHref && _locHref.set){
+      Object.defineProperty(window.Location.prototype, 'href', {
+        configurable: true,
+        get: _locHref.get,
+        set: function(v){
+          var s = String(v);
+          if(window.__lgAllowReveal === true && /^https?:\/\//i.test(s) && isVid(s)){ capturedUrl(s); post('LOC ' + s.slice(0,50)); return; }
+          return _locHref.set.call(this, v);
+        }
+      });
+    }
+  }catch(e){}
+  try{
+    var _locAssign = window.Location.prototype.assign;
+    window.Location.prototype.assign = function(u){ var s = String(u||''); if(window.__lgAllowReveal === true && s && isVid(s)){ capturedUrl(s); return; } return _locAssign.call(this, u); };
+    var _locReplace = window.Location.prototype.replace; window.Location.prototype.replace = function(u){ var s = String(u||''); if(window.__lgAllowReveal === true && s && isVid(s)){ capturedUrl(s); return; } return _locReplace.call(this, u); };
+  }catch(e){}
+  // 监听 copy 事件：部分站点「复制」按钮用 document.execCommand('copy')，异步剪贴板 API 拦截不到
+  try{
+    document.addEventListener('copy', function(e){
+      var t = '';
+      try{ t = (window.getSelection() && window.getSelection().toString()) || ''; }catch(_){}
+      if(!t && e.clipboardData){ try{ t = e.clipboardData.getData('text') || e.clipboardData.getData('text/plain') || ''; }catch(_){} }
+      extractUrlsFromText(t).forEach(function(x){ capturedUrl(x); });
+    });
+  }catch(e){}
+  // 供原生导航守卫回传被拦截的媒体直链（兜底：万一 JS 没拦住 location 跳转）
+  window.__lgNavCapture = function(u){ capturedUrl(String(u)); };
 
   function qualityLabel(txt){
     var m = txt.match(/(\d{3,4})\s*p/); if(m) return m[1]+'p';
@@ -430,6 +468,13 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
     /// 这里直接取消，避免隐藏 WebView 离开解析页（直链已由 JS 拦截抓取）。
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if let url = navigationAction.request.url, Self.isMediaNavigation(url) {
+            // 直链被导航守卫拦截，但需把 URL 回传给 JS 收集（自动点击可能经由 location 跳转触发真实直链）
+            if let data = try? JSONSerialization.data(withJSONObject: [url.absoluteString]),
+               let arrStr = String(data: data, encoding: .utf8), arrStr.count >= 2 {
+                let jsLiteral = String(arrStr.dropFirst().dropLast())
+                let js = "try{window.__lgNavCapture(\(jsLiteral));}catch(e){}"
+                webView.evaluateJavaScript(js, completionHandler: nil)
+            }
             decisionHandler(.cancel)
             return
         }
