@@ -10,13 +10,22 @@ struct VideoQuality: Identifiable, Equatable {
     let fileSize: String?  // 体积提示，如 "30.5MB"
 }
 
-/// 一条解析出的视频：预览/封面直链 + 多个清晰度下载变体 + 页面 referer。
-/// 封面取自预览直链（前端按帧抽图）；下载 / 转实况图优先用清晰度最高的变体。
+/// 一条解析出的视频：预览/封面直链 + 多个清晰度下载变体 + 页面 referer + 封面图。
+/// 封面取自解析站 <video poster> 或封面直链，用于结果页/详情页封面占位，避免大视频抽帧等待。
 struct ParsedVideo: Identifiable {
     let id = UUID()
     let previewURL: String
     let qualities: [VideoQuality]
     let referer: String?
+    /// 视频封面图：解析站 <video poster> 或封面直链，用于封面占位（小图加载快，避免大视频抽首帧超时）
+    let coverURL: String?
+
+    init(previewURL: String, qualities: [VideoQuality], referer: String? = nil, coverURL: String? = nil) {
+        self.previewURL = previewURL
+        self.qualities = qualities
+        self.referer = referer
+        self.coverURL = coverURL
+    }
 
     /// 转实况图 / 默认保存时优先使用的直链：
     /// 优先「无水印」变体（解析站明确标注的去水印链接），其次清晰度最高，最后回退预览直链。
@@ -65,6 +74,10 @@ final class ParseFlowViewModel: ObservableObject {
     /// 本地/远程视频编辑器的呈现状态
     @Published var showEditor = false
     @Published var editorSource: VideoEditSource?
+    /// 小红书经自建后端解析出的结果，交给 ProcessView 走 v1.0 转换流程（后端 xhs.py 带 cookie，可正常解析）
+    var xhsResult: ParseResult?
+    /// 标记当前 ProcessView 由小红书后端流程拉起，关闭时直接退出整个解析流程（回到首页）
+    var isXhsProcess = false
 
     /// 解析超时时长（秒）：超过仍未抓到资源则视为失败，提示重试
     let timeout: TimeInterval = 30
@@ -83,9 +96,11 @@ final class ParseFlowViewModel: ObservableObject {
     /// 重试：清空结果、重置状态、重建 WebView 重新解析
     func retry() {
         mediaResult = nil
+        xhsResult = nil
+        isXhsProcess = false
         phase = .loading
         attemptId = UUID()
-        startTimeout()
+        // 超时计时改由 WebParseFlow 的 .task 按平台分支启动（小红书走后端，不需要 WebView 超时）
     }
 }
 
@@ -109,12 +124,41 @@ struct WebParseFlow: View {
         return URLMatcher.detectPlatform(link)
     }
 
+    /// 是否小红书链接：小红书需 cookie，内嵌 dy.kukutool.com 无 cookie 会被拒，
+    /// 故改走自建后端（v1.0 方案）。
+    private var isXiaohongshu: Bool {
+        detectedPlatform == .xiaohongshu
+    }
+
+    /// 小红书经自建后端解析（v1.0 方案）：后端 /api/parse（xhs.py 带 cookie）可正常解析小红书，
+    /// 拿到 ParseResult 后交给 ProcessView 走「下载 → 转 Live Photo → 保存」流程（实况图配对 + 带 Referer 下载）。
+    private func parseXiaohongshuViaBackend() async {
+        guard let link = prefillLink, !link.isEmpty else { return }
+        do {
+            let result = try await LinkParserService.shared.parse(
+                link: link,
+                domesticBaseURL: appState.domesticBackendURL,
+                overseasBaseURL: appState.overseasBackendURL
+            )
+            flow.xhsResult = result
+            flow.isXhsProcess = true
+            flow.showProcess = true
+        } catch {
+            flow.phase = .error
+        }
+    }
+
     @State private var showImportSheet = false
     @State private var showPhotoPicker = false
     @State private var showFilePicker = false
 
     var body: some View {
         ZStack {
+            if isXiaohongshu {
+                // 小红书走自建后端解析（v1.0 方案）：内嵌 dy.kukutool.com 无 cookie 会被小红书拒绝，
+                // 故不加载该网页，直接调后端 /api/parse（xhs.py 带 cookie 可正常解析）。
+                Color.clear
+            } else {
             // 后台隐藏 WebView：仍在视图层级内（保证正常加载与执行 JS），仅透明不展示给用户
             ParseWebView(
                 initialURL: URL(string: "https://dy.kukutool.com/")!,
@@ -140,6 +184,7 @@ struct WebParseFlow: View {
             .opacity(0)
             .allowsHitTesting(false)
             .id(flow.attemptId)
+            }
 
             // 前台 UI：随解析状态切换
             switch flow.phase {
@@ -168,16 +213,31 @@ struct WebParseFlow: View {
         }
         .animation(.easeInOut, value: flow.phase)
         .task(id: flow.attemptId) {
-            // attemptId 变化（含首次与重试）会自动取消旧任务并重启计时
-            flow.startTimeout()
+            // attemptId 变化（含首次与重试）会自动取消旧任务并重启
+            if isXiaohongshu {
+                await parseXiaohongshuViaBackend()
+            } else {
+                flow.startTimeout()
+            }
         }
         .confirmationDialog("导入视频", isPresented: $showImportSheet) {
             Button("从相册导入") { showPhotoPicker = true }
             Button("从文件导入") { showFilePicker = true }
             Button("取消", role: .cancel) {}
         }
-        .fullScreenCover(isPresented: $flow.showProcess) {
-            if let remote = flow.selectedVideoURL {
+        .fullScreenCover(isPresented: $flow.showProcess, onDismiss: {
+            // 小红书后端流程拉起的 ProcessView 关闭后，直接退出整个解析流程回到首页
+            if flow.isXhsProcess {
+                flow.isXhsProcess = false
+                flow.xhsResult = nil
+                dismissFlow()
+            }
+        }) {
+            if let xhs = flow.xhsResult {
+                // 小红书：直接注入后端解析结果，走 v1.0 转换流程（实况图配对 / 带 Referer 下载）
+                ProcessView(link: nil, localVideoURL: nil, parsedResult: xhs)
+                    .environmentObject(appState)
+            } else if let remote = flow.selectedVideoURL {
                 ProcessView(
                     link: nil,
                     localVideoURL: nil,

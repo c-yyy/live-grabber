@@ -8,6 +8,8 @@ struct ProcessView: View {
     var remoteReferer: String? = nil
     /// 视频编辑后回传的封面图（优先于内部抽帧）
     var coverImageURL: URL? = nil
+    /// 预解析结果（小红书经自建后端解析后直接注入，跳过 begin 重新解析）
+    var parsedResult: ParseResult? = nil
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) var dismiss
 
@@ -57,7 +59,12 @@ struct ProcessView: View {
         }
         .task {
             viewModel.coverImageURL = coverImageURL
-            if let remote = remoteVideoURL, !remote.isEmpty {
+            if let pre = parsedResult {
+                // 小红书：直接注入后端解析结果，进入预览态（实况图选择 / 转 Live Photo）
+                viewModel.parsedResult = pre
+                viewModel.selectedLiveIndex = 0
+                viewModel.state = .preview
+            } else if let remote = remoteVideoURL, !remote.isEmpty {
                 await viewModel.beginRemoteVideo(urlString: remote, referer: remoteReferer, appState: appState)
             } else {
                 await viewModel.begin(link: link, localVideoURL: localVideoURL, appState: appState)

@@ -41,7 +41,8 @@ struct VideoDownloadService {
     ///   - fileExtension: 落地文件的扩展名（视频 mp4 / 实况静态帧 jpg）
     func download(_ remoteURLString: String,
                   headers: [String: String] = [:],
-                  fileExtension: String = "mp4") async throws -> URL {
+                  fileExtension: String = "mp4",
+                  onProgress: ((Double) -> Void)? = nil) async throws -> URL {
         guard let url = URL(string: remoteURLString) else {
             throw DownloadError.invalidURL
         }
@@ -53,7 +54,7 @@ struct VideoDownloadService {
 
         Logger.info("开始下载: \(url.host ?? "") (headers: \(headers.count))")
 
-        let (tmpURL, response) = try await session.download(for: request)
+        let (bytes, response) = try await session.bytes(for: request)
 
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw DownloadError.failed(NSError(
@@ -62,16 +63,39 @@ struct VideoDownloadService {
             ))
         }
 
-        let finalURL = FileManager.default.temporaryDirectory
+        let expected = response.expectedContentLength
+        let tmpURL = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
             .appendingPathExtension(fileExtension)
-
-        if FileManager.default.fileExists(atPath: finalURL.path) {
-            try? FileManager.default.removeItem(at: finalURL)
+        if FileManager.default.fileExists(atPath: tmpURL.path) {
+            try? FileManager.default.removeItem(at: tmpURL)
         }
-        try FileManager.default.moveItem(at: tmpURL, to: finalURL)
+        guard FileManager.default.createFile(atPath: tmpURL.path, contents: nil) else {
+            throw DownloadError.failed(NSError(domain: "Download", code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "无法创建临时文件"]))
+        }
+        let handle = try FileHandle(forWritingTo: tmpURL)
 
-        Logger.info("已下载到: \(finalURL.lastPathComponent)")
-        return finalURL
+        var written: Int64 = 0
+        // URLSession.AsyncBytes 逐个产出 UInt8，需累积成 Data 再落盘（每 64KB 刷一次，兼顾内存与进度回报）
+        var buffer = Data()
+        for try await byte in bytes {
+            buffer.append(byte)
+            written += 1
+            if buffer.count >= 65536 {
+                try handle.write(contentsOf: buffer)
+                buffer.removeAll(keepingCapacity: true)
+            }
+            if expected > 0 {
+                onProgress?(min(1, Double(written) / Double(expected)))
+            }
+        }
+        if !buffer.isEmpty {
+            try handle.write(contentsOf: buffer)
+        }
+        try handle.close()
+
+        Logger.info("已下载到: \(tmpURL.lastPathComponent)")
+        return tmpURL
     }
 }

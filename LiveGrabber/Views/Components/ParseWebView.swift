@@ -147,19 +147,21 @@ private let mediaScanScript = #"""
     try{
       if(window.__lgReveal.active && window.__lgReveal.pendingLabel){
         var c = window.__lgReveal.cards[window.__lgReveal.active];
-        if(c){ c.qualities[window.__lgReveal.pendingLabel] = u; post('REVEAL '+window.__lgReveal.pendingLabel+' -> '+u.slice(0,50)); }
+        if(c){ c.qualities[window.__lgReveal.pendingLabel] = u; c.sizes[window.__lgReveal.pendingLabel] = window.__lgReveal.pendingSize || null; post('REVEAL '+window.__lgReveal.pendingLabel+' -> '+u.slice(0,50)); }
       } else if(window.__lgReveal.active){
         var cc = window.__lgReveal.cards[window.__lgReveal.active];
-        if(cc){ if(!cc.pool) cc.pool = []; if(cc.pool.indexOf(u)<0) cc.pool.push(u); }
+        if(cc){ if(!cc.pool) cc.pool = []; if(cc.pool.indexOf(u)<0) cc.pool.push(u); if(!cc.poolSizes) cc.poolSizes=[]; if(cc.poolSizes.indexOf(u)<0) cc.poolSizes.push(window.__lgReveal.pendingSize || null); }
       }
     }catch(e){}
   }
   function clearPending(){
     window.__lgReveal.pendingLabel = null;
+    window.__lgReveal.pendingSize = null;
     if(window.__lgReveal.pendingTimer){ clearTimeout(window.__lgReveal.pendingTimer); window.__lgReveal.pendingTimer = null; }
   }
-  function setPending(label){
+  function setPending(label, size){
     window.__lgReveal.pendingLabel = label;
+    window.__lgReveal.pendingSize = size || null;
     if(window.__lgReveal.pendingTimer) clearTimeout(window.__lgReveal.pendingTimer);
     window.__lgReveal.pendingTimer = setTimeout(clearPending, 1200);
   }
@@ -264,6 +266,12 @@ private let mediaScanScript = #"""
     if(/无水印/.test(txt)) return '无水印';
     return null;
   }
+  // 从按钮文本提取文件大小（如 "1080P (12.3MB)" / "下载 5.6M"），用于「超过 10M 不自动播放」判断与 UI 展示
+  function fileSizeFromText(txt){
+    var m = txt.match(/(\d+(?:\.\d+)?)\s*(KB|MB|GB|TB|K|M|G|T)/i);
+    if(m){ return m[1] + m[2].toUpperCase(); }
+    return null;
+  }
   function findCard(el){
     var c = el;
     for(var i=0;i<6 && c;i++){
@@ -288,7 +296,7 @@ private let mediaScanScript = #"""
       card.__lgRevealed = true;
       var id = 'c' + (window.__lgCardIdx = (window.__lgCardIdx||0)+1);
       card.__lgId = id;
-      window.__lgReveal.cards[id] = { preview: src, qualities:{}, pool:[] };
+      window.__lgReveal.cards[id] = { preview: src, poster: (v.poster||''), qualities:{}, sizes:{}, pool:[], poolSizes:[] };
       var nodes = card.querySelectorAll('a,button');
       for(var i=0;i<nodes.length;i++){
         var n = nodes[i];
@@ -296,7 +304,8 @@ private let mediaScanScript = #"""
         if(/音频|提取/.test(txt)) continue;
         if(!/下载|复制|无水印/.test(txt)) continue;
         var label = qualityLabel(txt) || ('画质'+(Object.keys(window.__lgReveal.cards[id].qualities).length+1));
-        window.__lgClickQueue.push({cardId:id, btn:n, label:label});
+        var fs = fileSizeFromText(txt);
+        window.__lgClickQueue.push({cardId:id, btn:n, label:label, size:fs});
       }
     }
     if(!window.__lgClicking) processQueue();
@@ -306,7 +315,7 @@ private let mediaScanScript = #"""
     window.__lgClicking = true;
     var job = window.__lgClickQueue.shift();
     window.__lgReveal.active = job.cardId;
-    setPending(job.label);
+    setPending(job.label, job.size);
     try{ job.btn.click(); }catch(e){ post('click failed: '+e); }
     setTimeout(processQueue, 350);
   }
@@ -323,10 +332,11 @@ private let mediaScanScript = #"""
       if(imgs.indexOf(s)<0) imgs.push(s);
     }
   }
-  function collect(){
-    var imgs = [];
-    scanDocImages(document, imgs);
+  // 收集视频：① 页面上 src 就是直链的 <video>；② 自动点击「下载/复制」按钮后揭示出真实直链的卡片
+  // （抖音常见：video.src 初始非直链，需点击「复制/复制无水印链接」才生成直链，故单独遍历已揭示卡片）
+  function collectVideos(){
     var items = [];
+    var seen = {};
     var vs = document.querySelectorAll ? document.querySelectorAll('video') : [];
     for(var j=0;j<vs.length;j++){
       var v = vs[j];
@@ -334,19 +344,29 @@ private let mediaScanScript = #"""
               || (v.querySelector && v.querySelector('source') ? v.querySelector('source').src : '')
               || '';
       if(!isVid(src) || src.indexOf('blob:')===0) continue;
-      var card = findCard(v);
-      var id = card && card.__lgId ? card.__lgId : null;
-      var qs = [];
-      if(id && window.__lgReveal.cards[id]){
-        var c = window.__lgReveal.cards[id];
-        for(var k in c.qualities){ if(Object.prototype.hasOwnProperty.call(c.qualities,k)) qs.push({label:k, url:c.qualities[k], size:null}); }
-        if(qs.length===0 && c.pool && c.pool.length){
-          for(var p=0;p<c.pool.length;p++){ qs.push({label:'画质'+(p+1), url:c.pool[p], size:null}); }
-        }
-      }
-      if(qs.length===0) qs = [{label:'默认', url:src, size:null}];
-      items.push({preview: src, qualities: qs, referer: location.href});
+      items.push({preview: src, qualities:[{label:'默认', url:src, size:null}], cover:(v.poster||''), referer: location.href});
+      seen[src] = true;
     }
+    for(var cid in window.__lgReveal.cards){
+      if(!Object.prototype.hasOwnProperty.call(window.__lgReveal.cards, cid)) continue;
+      var c = window.__lgReveal.cards[cid];
+      var qs = [];
+      for(var k in c.qualities){ if(Object.prototype.hasOwnProperty.call(c.qualities,k)) qs.push({label:k, url:c.qualities[k], size:(c.sizes?c.sizes[k]:null)}); }
+      if(qs.length===0 && c.pool && c.pool.length){
+        for(var p=0;p<c.pool.length;p++){ qs.push({label:'画质'+(p+1), url:c.pool[p], size:(c.poolSizes&&c.poolSizes[p])||null}); }
+      }
+      if(qs.length===0) continue;  // 没有真实直链则不展示（避免占位空白）
+      var preview = (qs[0] && qs[0].url) || (isVid(c.preview)?c.preview:'');
+      if(!preview || seen[preview]) continue;
+      var cover = (c.poster && !isVid(c.poster)) ? c.poster : '';
+      items.push({preview: preview, qualities: qs, cover: cover, referer: location.href});
+    }
+    return items;
+  }
+  function collect(){
+    var imgs = [];
+    scanDocImages(document, imgs);
+    var items = collectVideos();
     try{ enqueueReveal(); }catch(e){}
     return {images: imgs, videoItems: items};
   }
@@ -373,6 +393,7 @@ private let mediaScanScript = #"""
 private func parseVideoItem(_ dict: [String: Any]) -> ParsedVideo? {
     guard let preview = dict["preview"] as? String, !preview.isEmpty else { return nil }
     let referer = dict["referer"] as? String
+    let cover = dict["cover"] as? String
     let rawQualities = dict["qualities"] as? [[String: Any]] ?? []
     let qualities: [VideoQuality] = rawQualities.compactMap { q in
         guard let url = q["url"] as? String, !url.isEmpty else { return nil }
@@ -380,7 +401,7 @@ private func parseVideoItem(_ dict: [String: Any]) -> ParsedVideo? {
         let size = q["size"] as? String
         return VideoQuality(label: label.isEmpty ? "默认" : label, url: url, fileSize: size)
     }
-    return ParsedVideo(previewURL: preview, qualities: qualities, referer: referer)
+    return ParsedVideo(previewURL: preview, qualities: qualities, referer: referer, coverURL: cover)
 }
 
 struct WebViewRepresentable: UIViewRepresentable {
