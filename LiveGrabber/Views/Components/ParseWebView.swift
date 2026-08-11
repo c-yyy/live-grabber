@@ -10,7 +10,7 @@ struct ParseWebView: View {
     let initialURL: URL
     let prefillLink: String?
     /// 扫描到结果页的媒体列表时回调（图片直链 + 视频直链 + 页面 referer）
-    var onMediaParsed: ([String], [ParsedVideo], String?) -> Void = { _, _, _ in }
+    var onMediaParsed: ([String], [String], String?) -> Void = { _, _, _ in }
     var onImport: () -> Void = {}
     var onClose: () -> Void = {}
     /// 隐藏模式：不展示工具栏，仅后台加载网页（供「后台解析、前台等待」流程使用）
@@ -181,7 +181,7 @@ struct WebViewRepresentable: UIViewRepresentable {
     let url: URL
     let prefillLink: String?
     let store: WebViewStore
-    let onMediaParsed: ([String], [ParsedVideo], String?) -> Void
+    let onMediaParsed: ([String], [String], String?) -> Void
 
     func makeCoordinator() -> WebViewCoordinator {
         WebViewCoordinator(onMediaParsed: onMediaParsed, prefillLink: prefillLink)
@@ -213,13 +213,13 @@ struct WebViewRepresentable: UIViewRepresentable {
 }
 
 final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-    let onMediaParsed: ([String], [ParsedVideo], String?) -> Void
+    let onMediaParsed: ([String], [String], String?) -> Void
     private var didPrefill = false
     private let prefillLink: String?
     /// 已回传的媒体集合签名，避免重复弹出原生页
     private var lastSig: String?
 
-    init(onMediaParsed: @escaping ([String], [ParsedVideo], String?) -> Void,
+    init(onMediaParsed: @escaping ([String], [String], String?) -> Void,
          prefillLink: String?) {
         self.onMediaParsed = onMediaParsed
         self.prefillLink = prefillLink
@@ -236,11 +236,9 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
             guard let dict = message.body as? [String: Any],
                   let type = dict["type"] as? String, type == "media",
                   let images = dict["images"] as? [String],
-                  let videoURLs = dict["videos"] as? [String] else { return }
+                  let videos = dict["videos"] as? [String] else { return }
             let referer = dict["referer"] as? String
-            // 适配 [ParsedVideo] 契约：朴素扫描无多清晰度，统一用空 qualities 包装
-            let videos = videoURLs.map { ParsedVideo(previewURL: $0, qualities: [], referer: referer) }
-            let sig = images.joined(separator: "|") + "##" + videoURLs.joined(separator: "|")
+            let sig = images.joined(separator: "|") + "##" + videos.joined(separator: "|")
             guard sig != lastSig else { return }
             lastSig = sig
             print("[ParseWebView][Media] images=\(images.count) videos=\(videos.count) referer=\(referer ?? "")")

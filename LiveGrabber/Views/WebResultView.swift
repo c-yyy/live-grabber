@@ -9,7 +9,7 @@ import UIKit
 /// - 视频：列表展示，每项带封面缩略图（限制在固定容器内），点击封面**抽屉式预览播放**，并提供「转为实况图」入口。
 struct WebResultView: View {
     let images: [String]
-    let videos: [ParsedVideo]
+    let videos: [String]
     let referer: String?
     /// 来源平台，用于平台相关展示（如 bilibili 时图片部分即视频封面）
     let platform: Platform
@@ -31,7 +31,7 @@ struct WebResultView: View {
     @State private var saving = false
     @State private var statusMessage: String?
     @State private var previewImage: String?
-    @State private var previewVideo: VideoPreviewTarget?
+    @State private var previewVideo: String?
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: 110, maximum: 160), spacing: 10)]
@@ -84,10 +84,9 @@ struct WebResultView: View {
                 onClose: { previewImage = nil }
             )
         }
-        .sheet(item: $previewVideo) { target in
+        .sheet(item: $previewVideo) { url in
             VideoDrawerView(
-                video: target.video,
-                initialQualityIndex: target.qualityIndex,
+                source: .remote(url: url, referer: refererFor(url)),
                 onConvert: onConvert
             )
         }
@@ -161,64 +160,43 @@ struct WebResultView: View {
                 .foregroundColor(.black)
                 .padding(.horizontal, 16)
 
-            VStack(spacing: 12) {
-                ForEach(Array(videos.enumerated()), id: \.element.id) { idx, video in
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 12) {
-                            // 封面缩略图（点击预览播放）；优先用已抓取到的真实直链（preferredURL），避免预览直链 403
-                            videoThumb(url: video.preferredURL)
-                                .frame(width: 90, height: 90)
-                                .clipped()
-                                .overlay(Rectangle().stroke(.black, lineWidth: 2))
+            VStack(spacing: 10) {
+                ForEach(Array(videos.enumerated()), id: \.element) { idx, url in
+                    HStack(spacing: 12) {
+                        // 封面缩略图（限制在固定容器内，点击预览播放）
+                        videoThumb(url: url)
+                            .frame(width: 84, height: 84)
+                            .clipped()
+                            .overlay(Rectangle().stroke(.black, lineWidth: 2))
                             .contentShape(Rectangle())
-                            .onTapGesture { previewVideo = VideoPreviewTarget(video: video, qualityIndex: nil) }
+                            .onTapGesture { previewVideo = url }
 
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("视频 \(idx + 1)")
-                                    .font(.system(size: 13, weight: .black))
-                                    .foregroundColor(.black)
-                                Text("点击封面可预览播放")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundColor(.gray)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("视频 \(idx + 1)")
+                                .font(.system(size: 13, weight: .black))
+                                .foregroundColor(.black)
+                            Text("点击封面可预览播放")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundColor(.gray)
                             Button {
-                                previewVideo = VideoPreviewTarget(video: video, qualityIndex: nil)
+                                previewVideo = url
                             } label: {
                                 Text("转为实况图")
-                                        .font(.system(size: 12, weight: .black))
-                                        .foregroundColor(.black)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(BrutalistColors.pink)
-                                        .overlay(Rectangle().stroke(.black, lineWidth: 2))
-                                }
+                                    .font(.system(size: 12, weight: .black))
+                                    .foregroundColor(.black)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(BrutalistColors.pink)
+                                    .overlay(Rectangle().stroke(.black, lineWidth: 2))
                             }
-                            Spacer(minLength: 0)
                         }
-
-                        // 清晰度选择行：点击打开视频详情页并预选该清晰度，由用户在详情页手动下载
-                        qualityRow(video: video)
+                        Spacer(minLength: 0)
                     }
                     .padding(10)
                     .background(.white)
                     .overlay(Rectangle().stroke(.black, lineWidth: 2))
                 }
             }
-            .padding(.horizontal, 16)
-
-            // 无水印提示：解析得到的视频均为去水印版本
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.system(size: 14, weight: .black))
-                    .foregroundColor(.black)
-                Text("以上视频均为解析得到的无水印版本，可放心保存或转为实况图。")
-                    .font(.system(size: 11))
-                    .foregroundColor(BrutalistColors.gray)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(BrutalistColors.yellow.opacity(0.3))
-            .overlay(Rectangle().stroke(.black, lineWidth: 2))
             .padding(.horizontal, 16)
 
             // 视频编辑提示：选帧功能暂未开放，引导使用原生编辑
@@ -236,39 +214,6 @@ struct WebResultView: View {
             .background(BrutalistColors.yellow.opacity(0.3))
             .overlay(Rectangle().stroke(.black, lineWidth: 2))
             .padding(.horizontal, 16)
-        }
-    }
-
-    /// 单条视频的「清晰度选择」行：横向滚动展示各清晰度按钮，点击打开视频详情页并预选该清晰度，
-    /// 由用户在详情页手动「保存视频 / 转为实况图」，不再点按即静默保存到相册。
-    private func qualityRow(video: ParsedVideo) -> some View {
-        let qs = video.qualities.isEmpty
-            ? [VideoQuality(label: "预览", url: video.previewURL, fileSize: nil)]
-            : video.qualities
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Array(qs.enumerated()), id: \.element.id) { i, q in
-                    Button {
-                        previewVideo = VideoPreviewTarget(video: video, qualityIndex: i)
-                    } label: {
-                        VStack(spacing: 2) {
-                            Text(q.label)
-                                .font(.system(size: 11, weight: .black))
-                            if let size = q.fileSize {
-                                Text(size)
-                                    .font(.system(size: 9, weight: .medium))
-                                    .opacity(0.85)
-                            }
-                        }
-                        .foregroundColor(.black)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(BrutalistColors.green)
-                        .overlay(Rectangle().stroke(.black, lineWidth: 2))
-                    }
-                }
-            }
-            .padding(.horizontal, 2)
         }
     }
 
@@ -315,7 +260,6 @@ struct WebResultView: View {
                 appState.addHistory(HistoryItem(platform: .unknown, title: "图片", author: nil, coverURL: thumb))
                 statusMessage = "已保存 1 张图片"
             }
-            AnalyticsService.shared.track("save_image", payload: ["count": "1"])
         } catch {
             await MainActor.run { statusMessage = "保存失败：\(error.localizedDescription)" }
         }
@@ -344,7 +288,6 @@ struct WebResultView: View {
             appState.addHistory(HistoryItem(platform: .unknown, title: "图片 ×\(ok)", author: nil, coverURL: firstThumb))
             statusMessage = "共保存 \(ok) 张图片"
         }
-        AnalyticsService.shared.track("save_image", payload: ["count": "\(ok)"])
         saving = false
     }
 
@@ -354,13 +297,6 @@ struct WebResultView: View {
         }
         return [:]
     }
-}
-
-/// 视频详情页打开目标：携带可选的初始清晰度下标（结果页点某清晰度时预选）。
-private struct VideoPreviewTarget: Identifiable {
-    let video: ParsedVideo
-    let qualityIndex: Int?
-    var id: String { video.id.uuidString }
 }
 
 // MARK: - 图片预览（左右滑动分页 + 编辑：缩放/旋转/裁剪）
@@ -395,18 +331,12 @@ private struct ImagePreviewCarousel: View {
                             .overlay(Rectangle().stroke(.black, lineWidth: 2))
                     }
                     Spacer()
-                    Text("图片预览")
-                        .font(.system(size: 15, weight: .black))
-                        .foregroundColor(.black)
-                    Spacer()
                     Text("\(indexDisplay) / \(images.count)")
                         .font(.system(size: 12, weight: .black))
                         .foregroundColor(.black)
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(BrutalistColors.yellow)
-                Divider().background(Color.black)
+                .padding(.top, 10)
 
                 TabView(selection: $current) {
                     ForEach(images, id: \.self) { url in
@@ -686,9 +616,9 @@ private struct VideoThumbnailView: View {
             failed = true
             return
         }
-        var headers: [String: String] = ["User-Agent": VideoDownloadService.mobileUserAgent]
+        var headers: [String: String] = [:]
         if let r = referer, !r.isEmpty { headers["Referer"] = r }
-        let options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": headers]
+        let options = headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers]
         let asset = AVURLAsset(url: u, options: options)
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
@@ -783,84 +713,13 @@ private struct ImageThumbnailView: View {
 // MARK: - 视频编辑抽屉（截取片段 + 抽帧选封面）
 
 struct VideoDrawerView: View {
-    let video: ParsedVideo
+    let source: VideoEditSource
     var onConvert: (URL, URL?) -> Void
-    /// 编辑来源模板：本地导入时为 .local（无多清晰度），网页解析时为 .remote（带 referer）
-    let baseSource: VideoEditSource
     @Environment(\.dismiss) private var dismiss
     @StateObject private var vm = VideoEditViewModel()
     @State private var exporting = false
     @State private var savingVideo = false
     @State private var saveVideoMsg: String?
-    /// 用户选中的清晰度（默认最高 / 无水印）
-    @State private var selectedIndex: Int = 0
-
-    /// 实际可用的清晰度列表：解析站未给出多清晰度时，回退为单条「默认」变体
-    private var effQualities: [VideoQuality] {
-        if video.qualities.isEmpty {
-            return [VideoQuality(label: "默认", url: video.previewURL, fileSize: nil)]
-        }
-        return video.qualities
-    }
-
-    /// 是否展示清晰度选择条：仅当解析出多于一种清晰度时展示；单清晰度不显示「默认」
-    private var showQualitySelector: Bool { video.qualities.count > 1 }
-
-    /// 当前选中清晰度对应的编辑来源（用于下载/播放/转实况图）
-    private var currentSource: VideoEditSource {
-        let q = effQualities[selectedIndex]
-        switch baseSource {
-        case .local:
-            return baseSource
-        case .remote(_, let referer):
-            return .remote(url: q.url, referer: referer)
-        }
-    }
-
-    /// 网页解析路径：传入带多清晰度的 ParsedVideo
-    /// - Parameter initialQualityIndex: 结果页点某清晰度时预选该下标；不传则用 preferredIndex（无水印优先→最高清）。
-    init(video: ParsedVideo, initialQualityIndex: Int? = nil, onConvert: @escaping (URL, URL?) -> Void) {
-        self.video = video
-        self.onConvert = onConvert
-        self.baseSource = .remote(url: video.preferredURL, referer: video.referer)
-        let qs = video.qualities.isEmpty
-            ? [VideoQuality(label: "默认", url: video.previewURL, fileSize: nil)]
-            : video.qualities
-        let idx = initialQualityIndex.map { min(max($0, 0), qs.count - 1) } ?? Self.preferredIndex(in: qs)
-        _selectedIndex = State(initialValue: idx)
-    }
-
-    /// 本地/相册导入路径：无多清晰度，单条处理
-    init(source: VideoEditSource, onConvert: @escaping (URL, URL?) -> Void) {
-        self.onConvert = onConvert
-        self.baseSource = source
-        switch source {
-        case .remote(let url, let referer):
-            self.video = ParsedVideo(previewURL: url, qualities: [], referer: referer)
-        case .local(let url):
-            self.video = ParsedVideo(previewURL: url.absoluteString, qualities: [], referer: nil)
-        }
-        _selectedIndex = State(initialValue: 0)
-    }
-
-    /// 默认选中：优先「无水印」变体，其次清晰度最高（同档取最后一个）。
-    private static func preferredIndex(in qs: [VideoQuality]) -> Int {
-        if let i = qs.firstIndex(where: { $0.label.contains("无水印") }) { return i }
-        var best = 0
-        var bestRank = Int.min
-        for (i, q) in qs.enumerated() {
-            let r = qualityRank(q.label)
-            if r > bestRank { bestRank = r; best = i }
-        }
-        return best
-    }
-
-    private static func qualityRank(_ label: String) -> Int {
-        if label.contains("超高清") || label.contains("原画") || label.contains("蓝光") { return 4000 }
-        let digits = label.components(separatedBy: CharacterSet(charactersIn: "0123456789").inverted).joined()
-        if let n = Int(digits), label.contains("p") { return n }
-        return 0
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -874,7 +733,7 @@ struct VideoDrawerView: View {
                         .overlay(Rectangle().stroke(.black, lineWidth: 2))
                 }
                 Spacer()
-                Text("视频预览")
+                Text("视频编辑")
                     .font(.system(size: 15, weight: .black))
                     .foregroundColor(.black)
                 Spacer()
@@ -919,12 +778,6 @@ struct VideoDrawerView: View {
                         .padding(.horizontal, 12)
                 }
 
-                // 清晰度选择：仅在多于一种清晰度时才展示（单清晰度不显示「默认」）
-                if showQualitySelector {
-                    qualitySelector
-                        .padding(.top, 12)
-                }
-
                 Spacer()
 
                 if let msg = saveVideoMsg {
@@ -935,72 +788,22 @@ struct VideoDrawerView: View {
                         .padding(.bottom, 6)
                 }
 
-                if vm.isDownloading {
-                    ProgressView(value: vm.downloadProgress)
-                        .progressViewStyle(.linear)
-                        .tint(BrutalistColors.green)
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 6)
-                }
-
                 BrutalistButton(title: savingVideo ? "保存中…" : "保存视频", backgroundColor: BrutalistColors.green) {
                     Task { await saveVideo() }
                 }
                 .padding(.horizontal, 20)
 
-                // 仅当视频时长 ≤ 5 秒才提供「转为实况图」（超过 5 秒的实况图无意义），更长视频仅保留保存
-                if vm.duration <= 5 {
-                    BrutalistButton(title: exporting ? "处理中…" : "转为实况图", backgroundColor: BrutalistColors.pink) {
-                        Task { await confirm() }
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 20)
+                BrutalistButton(title: exporting ? "处理中…" : "转为实况图", backgroundColor: BrutalistColors.pink) {
+                    Task { await confirm() }
                 }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 20)
             }
         }
-        .task { await vm.load(source: currentSource) }
-        .onChange(of: selectedIndex) { _ in
-            Task { await vm.load(source: currentSource) }
-        }
+        .task { await vm.load(source: source) }
         .onDisappear {
             vm.player?.pause()
             vm.player = nil
-        }
-    }
-
-    // MARK: - 清晰度选择
-
-    private var qualitySelector: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("选择清晰度")
-                .font(.system(size: 12, weight: .black))
-                .foregroundColor(.black)
-                .padding(.horizontal, 12)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Array(effQualities.enumerated()), id: \.element.id) { i, q in
-                        Button {
-                            selectedIndex = i
-                        } label: {
-                            VStack(spacing: 2) {
-                                Text(q.label)
-                                    .font(.system(size: 12, weight: .black))
-                                if let size = q.fileSize {
-                                    Text(size)
-                                        .font(.system(size: 9, weight: .medium))
-                                        .opacity(0.85)
-                                }
-                            }
-                            .foregroundColor(i == selectedIndex ? .white : .black)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(i == selectedIndex ? Color.black : Color.white)
-                            .overlay(Rectangle().stroke(.black, lineWidth: 2))
-                        }
-                    }
-                }
-                .padding(.horizontal, 12)
-            }
         }
     }
 
@@ -1017,10 +820,17 @@ struct VideoDrawerView: View {
         savingVideo = true
         defer { savingVideo = false }
         do {
-            let url = try await vm.downloadCurrent(currentSource)
+            let url: URL
+            switch source {
+            case .remote(let remote, let referer):
+                var headers: [String: String] = [:]
+                if let referer = referer, !referer.isEmpty { headers["Referer"] = referer }
+                url = try await VideoDownloadService.shared.download(remote, headers: headers)
+            case .local(let local):
+                url = local
+            }
             try await PhotoLibraryService.shared.saveVideo(url: url)
             await MainActor.run { saveVideoMsg = "已保存到相册" }
-            AnalyticsService.shared.track("save_video")
         } catch {
             await MainActor.run { saveVideoMsg = "保存失败：\(error.localizedDescription)" }
         }

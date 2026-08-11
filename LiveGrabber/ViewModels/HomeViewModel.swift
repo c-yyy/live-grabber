@@ -14,8 +14,9 @@ final class HomeViewModel: ObservableObject {
     /// 是否展示「从文件选择」面板
     @Published var showFilePicker: Bool = false
 
-    /// 进入转换流程（本地视频 / 网页解析直链）
+    /// 进入转换流程
     @Published var showProcess: Bool = false
+    @Published var processLink: String?
     @Published var processLocalURL: URL?
     /// 视频编辑（截取 + 选封面）后回传的封面图
     @Published var processCoverURL: URL?
@@ -46,6 +47,12 @@ final class HomeViewModel: ObservableObject {
     /// 本次启动是否已检查过剪贴板（避免反复打扰）
     private var clipboardChecked = false
 
+    /// 当前链接是否可解析
+    var canParse: Bool {
+        guard let p = detectedPlatform else { return false }
+        return p != .unknown
+    }
+
     /// 输入框变化时重新识别平台
     func onLinkChanged() {
         if let link = URLMatcher.detectLink(in: linkText) {
@@ -58,7 +65,14 @@ final class HomeViewModel: ObservableObject {
         }
     }
 
-    /// 打开「网页解析」全屏流程（唯一解析路径：内嵌 dy.kukutool.com）
+    /// 触发解析流程（旧后端模式，保留备用）
+    func startParse() {
+        guard canParse else { return }
+        processLink = linkText
+        showProcess = true
+    }
+
+    /// 打开「网页解析」全屏流程（推荐路径）
     func openWebView() {
         let trimmed = linkText.trimmingCharacters(in: .whitespacesAndNewlines)
         prefillLink = trimmed.isEmpty ? nil : trimmed

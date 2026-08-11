@@ -1,56 +1,11 @@
 import SwiftUI
 
-// MARK: - 视频清晰度变体
-
-/// 单个视频清晰度变体：解析站常提供多个清晰度供下载（如 540p / 720p / 1080p / 超高清）。
-struct VideoQuality: Identifiable, Equatable {
-    let id = UUID()
-    let label: String      // 清晰度标签：540p / 720p / 1080p / 超高清 / 无水印 / 默认
-    let url: String        // 该清晰度直链
-    let fileSize: String?  // 体积提示，如 "30.5MB"
-}
-
-/// 一条解析出的视频：预览/封面直链 + 多个清晰度下载变体 + 页面 referer + 封面图。
-/// 封面取自解析站 <video poster> 或封面直链，用于结果页/详情页封面占位，避免大视频抽帧等待。
-struct ParsedVideo: Identifiable {
-    let id = UUID()
-    let previewURL: String
-    let qualities: [VideoQuality]
-    let referer: String?
-    /// 视频封面图：解析站 <video poster> 或封面直链，用于封面占位（小图加载快，避免大视频抽首帧超时）
-    let coverURL: String?
-
-    init(previewURL: String, qualities: [VideoQuality], referer: String? = nil, coverURL: String? = nil) {
-        self.previewURL = previewURL
-        self.qualities = qualities
-        self.referer = referer
-        self.coverURL = coverURL
-    }
-
-    /// 转实况图 / 默认保存时优先使用的直链：
-    /// 优先「无水印」变体（解析站明确标注的去水印链接），其次清晰度最高，最后回退预览直链。
-    var preferredURL: String {
-        if let wm = qualities.first(where: { $0.label.contains("无水印") }) {
-            return wm.url
-        }
-        let best = qualities.max { qualityRank($0.label) < qualityRank($1.label) }
-        return best?.url ?? previewURL
-    }
-
-    private func qualityRank(_ label: String) -> Int {
-        if label.contains("超高清") || label.contains("原画") || label.contains("蓝光") { return 4000 }
-        let digits = label.components(separatedBy: CharacterSet(charactersIn: "0123456789").inverted).joined()
-        if let n = Int(digits), label.contains("p") { return n }
-        return 0
-    }
-}
-
 /// 解析到的媒体结果（图片直链 + 视频直链 + 页面 referer + 平台）。
 /// 用 `Identifiable` 包装，直接作为状态机数据，随展示一起提交，杜绝数据/展示标志异步同设导致的空值。
 struct MediaResult: Identifiable {
     let id = UUID()
     let images: [String]
-    let videos: [ParsedVideo]
+    let videos: [String]
     let referer: String?
     let platform: Platform
 }
@@ -94,6 +49,7 @@ final class ParseFlowViewModel: ObservableObject {
         mediaResult = nil
         phase = .loading
         attemptId = UUID()
+        startTimeout()
     }
 }
 
@@ -128,13 +84,7 @@ struct WebParseFlow: View {
                 initialURL: URL(string: "https://dy.kukutool.com/")!,
                 prefillLink: prefillLink,
                 onMediaParsed: { images, videos, referer in
-                    // 质量门控：已有含视频的有效结果时，忽略「视频消失」的降级回传。
-                    // 后台 WebView 偶发跨域跳转 / 页面重载会导致 DOM 变空白（仅一张占位图、无视频），
-                    // 这种回传不应覆盖用户已看到的真实结果页。
-                    if let existing = flow.mediaResult, existing.videos.count > 0, videos.count == 0 {
-                        return
-                    }
-                    let sig = images.joined(separator: "|") + "##" + videos.map(\.previewURL).joined(separator: "|")
+                    let sig = images.joined(separator: "|") + "##" + videos.joined(separator: "|")
                     guard sig != lastMediaSig else { return }
                     lastMediaSig = sig
                     flow.mediaResult = MediaResult(images: images, videos: videos, referer: referer, platform: detectedPlatform)
