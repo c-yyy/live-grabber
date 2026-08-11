@@ -29,6 +29,7 @@ struct WebResultView: View {
     }
 
     @State private var saving = false
+    @State private var saveImageProgress: Double = 0
     @State private var statusMessage: String?
     @State private var previewImage: String?
     @State private var previewVideo: String?
@@ -77,6 +78,7 @@ struct WebResultView: View {
                 images: coverImages,
                 initial: initial,
                 referer: referer,
+                isSavingImage: $saving,
                 onSave: { localURL in
                     Task { await saveLocal(localURL) }
                     previewImage = nil
@@ -123,16 +125,20 @@ struct WebResultView: View {
                     .font(.system(size: 14, weight: .black))
                     .foregroundColor(.black)
                 Spacer()
-                if !saving {
-                    Button(action: { Task { await saveAllImages() } }) {
-                        Text("全部保存")
-                            .font(.system(size: 12, weight: .black))
-                            .foregroundColor(.black)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(BrutalistColors.green)
-                            .overlay(Rectangle().stroke(.black, lineWidth: 2))
-                    }
+                BrutalistButton(
+                    title: saveImageTitle,
+                    backgroundColor: BrutalistColors.green,
+                    isEnabled: !saving,
+                    isLoading: saving
+                ) {
+                    Task { await saveAllImages() }
+                }
+                .padding(.horizontal, 4)
+
+                if saving && saveImageProgress > 0 {
+                    ProgressView(value: saveImageProgress)
+                        .progressViewStyle(LinearProgressViewStyle(tint: .black))
+                        .padding(.horizontal, 16)
                 }
             }
             .padding(.horizontal, 16)
@@ -269,26 +275,42 @@ struct WebResultView: View {
     private func saveAllImages() async {
         guard !saving, !coverImages.isEmpty else { return }
         saving = true
+        saveImageProgress = 0
+        let total = Double(coverImages.count)
         var ok = 0
         var firstThumb: String?
         for (i, url) in coverImages.enumerated() {
             do {
                 let local = try await VideoDownloadService.shared.download(
-                    url, headers: refererHeaders(url), fileExtension: "jpg")
+                    url, headers: refererHeaders(url), fileExtension: "jpg"
+                ) { fraction in
+                    Task { @MainActor in
+                        saveImageProgress = min(1.0, (Double(i) + fraction) / total)
+                    }
+                }
                 try await PhotoLibraryService.shared.saveImage(url: local)
                 if i == 0 { firstThumb = ThumbnailStore.thumbnailURL(fromImageAt: local) }
                 try? FileManager.default.removeItem(at: local)
                 ok += 1
+                saveImageProgress = min(1.0, Double(ok) / total)
                 await MainActor.run { statusMessage = "已保存 \(ok)/\(coverImages.count) 张" }
             } catch {
                 await MainActor.run { statusMessage = "第 \(ok+1) 张保存失败，已跳过" }
             }
         }
+        saveImageProgress = 1
         await MainActor.run {
             appState.addHistory(HistoryItem(platform: .unknown, title: "图片 ×\(ok)", author: nil, coverURL: firstThumb))
             statusMessage = "共保存 \(ok) 张图片"
         }
         saving = false
+    }
+
+    private var saveImageTitle: String {
+        if saving {
+            return saveImageProgress > 0 ? "保存中 \(Int(saveImageProgress * 100))%" : "保存中…"
+        }
+        return "全部保存"
     }
 
     private func refererHeaders(_ urlString: String) -> [String: String] {
@@ -306,14 +328,16 @@ private struct ImagePreviewCarousel: View {
     var onSave: (URL) -> Void
     var onClose: () -> Void
     let referer: String?
+    var isSavingImage: Binding<Bool>
     @State private var current: String
     @Environment(\.dismiss) private var dismiss
 
-    init(images: [String], initial: String, referer: String?, onSave: @escaping (URL) -> Void, onClose: @escaping () -> Void) {
+    init(images: [String], initial: String, referer: String?, isSavingImage: Binding<Bool>, onSave: @escaping (URL) -> Void, onClose: @escaping () -> Void) {
         self.images = images
         self.onSave = onSave
         self.onClose = onClose
         self.referer = referer
+        self.isSavingImage = isSavingImage
         _current = State(initialValue: initial)
     }
 
@@ -343,6 +367,7 @@ private struct ImagePreviewCarousel: View {
                         ImageEditorView(
                             url: url,
                             referer: refererFor(url),
+                            isSavingImage: isSavingImage,
                             onSave: onSave,
                             onClose: onClose
                         )
@@ -378,6 +403,7 @@ private struct ImagePreviewCarousel: View {
 private struct ImageEditorView: View {
     let url: String
     let referer: String?
+    var isSavingImage: Binding<Bool>
     var onSave: (URL) -> Void
     var onClose: () -> Void
 
@@ -491,7 +517,12 @@ private struct ImageEditorView: View {
             editorActionButton("旋转") { withAnimation { rotation = (rotation + 90).truncatingRemainder(dividingBy: 360) } }
             editorActionButton("重置") { resetAll() }
             Spacer()
-            BrutalistButton(title: "保存到相册", backgroundColor: BrutalistColors.green) {
+            BrutalistButton(
+                title: "保存到相册",
+                backgroundColor: BrutalistColors.green,
+                isEnabled: !isSavingImage.wrappedValue,
+                isLoading: isSavingImage.wrappedValue
+            ) {
                 saveEdited()
             }
         }
