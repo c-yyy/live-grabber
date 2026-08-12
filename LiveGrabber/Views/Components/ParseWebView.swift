@@ -416,8 +416,15 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
             || host.contains("ixigua") || host.contains("douyin") || host.contains("tiktokcdn")
     }
 
+    /// 各平台 CDN 分平台下发正确 Referer（缺一不可，否则 403）。保持各平台独立分支，互不干扰。
     private static func refererForCDN(_ urlString: String, pageReferer: String?) -> String? {
+        guard let host = URL(string: urlString)?.host?.lowercased() else { return pageReferer }
+        // 抖音系 CDN
         if isDouyinCDN(urlString) { return "https://www.douyin.com" }
+        // 小红书 CDN
+        if host.contains("xhscdn") || host.contains("xiaohongshu") { return "https://www.xiaohongshu.com" }
+        // B站 CDN
+        if host.contains("hdslb") || host.contains("bilibili") { return "https://www.bilibili.com" }
         return pageReferer
     }
 
