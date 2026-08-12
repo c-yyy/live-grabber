@@ -33,10 +33,12 @@ struct WebResultView: View {
     @State private var statusMessage: String?
     @State private var previewImage: String?
     @State private var previewVideo: ParsedVideo?
-    /// 抖音等多清晰度：正在保存/转换的清晰度 id（= 该清晰度 url）与进度（下载只在用户点击时发生，不自动播放/预下载）
-    @State private var busyQualityID: String?
-    @State private var qualityProgress: Double = 0
-    @State private var qualityMsg: String?
+    /// 抖音等多清晰度：各清晰度下载进度（qualityId=url → 0...1）。用字典支持多个清晰度并行下载。
+    @State private var qualityProgress: [String: Double] = [:]
+    /// 各清晰度结果提示（qualityId=url → 文案）
+    @State private var qualityMsg: [String: String] = [:]
+    /// 超过该体积（MB）则不展示「转实况图」——实况图仅保留约 3 秒画面，源文件太大转换慢且不划算
+    private let livePhotoMaxMB: Double = 50
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: 110, maximum: 160), spacing: 10)]
@@ -261,10 +263,13 @@ struct WebResultView: View {
             ? [VideoQuality(label: "视频", size: nil, url: video.previewURL, referer: video.referer)]
             : video.qualities
         return VStack(alignment: .leading, spacing: 10) {
-            // 封面（用图片直链加载，不下载视频）；按原视频宽高比完整展示（竖屏不裁成横屏）
+            // 封面：与图片同款描边卡片样式 + 播放角标；点击抽屉弹出播放（默认第一个清晰度）
             if let cover = coverImages.first {
                 NaturalCoverView(url: cover, referer: refererFor(cover))
                     .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                    .overlay(playBadge)
+                    .contentShape(Rectangle())
+                    .onTapGesture { previewVideo = video }
             }
 
             Text("视频 \(idx + 1) · \(items.count) 种清晰度")
@@ -272,52 +277,91 @@ struct WebResultView: View {
                 .foregroundColor(.black)
 
             ForEach(items) { q in
-                HStack(spacing: 10) {
-                    Text((q.label.isEmpty ? "清晰度" : q.label) + (q.size.map { " · \($0)" } ?? ""))
-                        .font(.system(size: 13, weight: .black))
-                        .foregroundColor(.black)
-                    Spacer()
-                    if busyQualityID == q.id {
-                        ProgressView(value: qualityProgress)
-                            .progressViewStyle(LinearProgressViewStyle(tint: .black))
-                            .frame(width: 80)
-                    } else {
-                        Button { Task { await saveQuality(q) } } label: {
-                            Text("保存")
-                                .font(.system(size: 12, weight: .black))
-                                .foregroundColor(.black)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(busyQualityID == nil ? BrutalistColors.green : BrutalistColors.gray)
-                                .overlay(Rectangle().stroke(.black, lineWidth: 2))
-                        }
-                        .disabled(busyQualityID != nil)
+                qualityRow(q)
+            }
+        }
+        .padding(10)
+        .background(BrutalistColors.offWhite)
+        .overlay(Rectangle().stroke(.black, lineWidth: 2))
+    }
+
+    /// 封面中央的播放角标（提示可点击播放）
+    private var playBadge: some View {
+        Circle()
+            .fill(Color.black.opacity(0.45))
+            .frame(width: 44, height: 44)
+            .overlay(
+                Image(systemName: "play.fill")
+                    .font(.system(size: 18, weight: .black))
+                    .foregroundColor(.white)
+                    .offset(x: 2)
+            )
+    }
+
+    /// 单个清晰度行：保存 / 转实况图（过大则不显示转实况图并给提示）；下载中显示绿色进度条+百分比；可并行
+    private func qualityRow(_ q: VideoQuality) -> some View {
+        let progress = qualityProgress[q.id]
+        let tooBig = isTooBigForLivePhoto(q)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Text((q.label.isEmpty ? "清晰度" : q.label) + (q.size.map { " · \($0)" } ?? ""))
+                    .font(.system(size: 13, weight: .black))
+                    .foregroundColor(.black)
+                Spacer()
+                if let p = progress {
+                    ProgressView(value: p)
+                        .progressViewStyle(LinearProgressViewStyle(tint: BrutalistColors.green))
+                        .frame(width: 70)
+                    Text("\(Int(p * 100))%")
+                        .font(.system(size: 11, weight: .black))
+                        .foregroundColor(BrutalistColors.green)
+                        .frame(width: 38, alignment: .trailing)
+                } else {
+                    Button { Task { await saveQuality(q) } } label: {
+                        Text("保存")
+                            .font(.system(size: 12, weight: .black))
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(BrutalistColors.green)
+                            .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                    }
+                    if !tooBig {
                         Button { Task { await convertQuality(q) } } label: {
                             Text("实况图")
                                 .font(.system(size: 12, weight: .black))
                                 .foregroundColor(.black)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
-                                .background(busyQualityID == nil ? BrutalistColors.pink : BrutalistColors.gray)
+                                .background(BrutalistColors.pink)
                                 .overlay(Rectangle().stroke(.black, lineWidth: 2))
                         }
-                        .disabled(busyQualityID != nil)
                     }
                 }
-                .padding(10)
-                .background(.white)
-                .overlay(Rectangle().stroke(.black, lineWidth: 2))
             }
-
-            if let msg = qualityMsg {
+            if let msg = qualityMsg[q.id] {
                 Text(msg)
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(.black)
             }
+            if tooBig {
+                Text("该清晰度过大（\(q.size ?? "超出阈值")），实况图只保留约 3 秒画面，源文件太大下载慢、转换不划算，建议选择更低清晰度。")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(BrutalistColors.gray)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(10)
-        .background(BrutalistColors.offWhite)
+        .background(.white)
         .overlay(Rectangle().stroke(.black, lineWidth: 2))
+    }
+
+    /// 是否体积过大、不建议转实况图
+    private func isTooBigForLivePhoto(_ q: VideoQuality) -> Bool {
+        guard let size = q.size else { return false }
+        let num = size.replacingOccurrences(of: "MB", with: "").trimmingCharacters(in: .whitespaces)
+        guard let mb = Double(num) else { return false }
+        return mb > livePhotoMaxMB
     }
 
     // MARK: - 保存逻辑
@@ -410,50 +454,44 @@ struct WebResultView: View {
         return [:]
     }
 
-    /// 保存某一清晰度：此时才下载对应直链 → 存相册
+    /// 保存某一清晰度：此时才下载对应直链 → 存相册。只挡「该清晰度重复下载」，不挡其他清晰度 → 支持并行。
+    @MainActor
     private func saveQuality(_ q: VideoQuality) async {
-        guard busyQualityID == nil else { return }
-        busyQualityID = q.id
-        qualityProgress = 0
-        qualityMsg = nil
-        defer { busyQualityID = nil }
+        guard qualityProgress[q.id] == nil else { return }
+        qualityProgress[q.id] = 0
+        qualityMsg[q.id] = nil
+        defer { qualityProgress.removeValue(forKey: q.id) }
         do {
             let local = try await VideoDownloadService.shared.download(q.url, headers: qualityHeaders(q)) { p in
-                Task { @MainActor in qualityProgress = p }
+                Task { @MainActor in qualityProgress[q.id] = p }
             }
             try await PhotoLibraryService.shared.saveVideo(url: local)
             try? FileManager.default.removeItem(at: local)
-            await MainActor.run {
-                qualityProgress = 1
-                qualityMsg = "已保存 \(q.label.isEmpty ? "视频" : q.label) 到相册"
-            }
+            qualityMsg[q.id] = "已保存 \(q.label.isEmpty ? "视频" : q.label) 到相册"
         } catch {
-            await MainActor.run { qualityMsg = "保存失败：\(error.localizedDescription)" }
+            qualityMsg[q.id] = "保存失败：\(error.localizedDescription)"
         }
     }
 
-    /// 转实况图：此时才下载对应直链 + 封面 → 交给转换流程
+    /// 转实况图：此时才下载对应直链 + 封面 → 交给转换流程。同样支持与其他清晰度并行。
+    @MainActor
     private func convertQuality(_ q: VideoQuality) async {
-        guard busyQualityID == nil else { return }
-        busyQualityID = q.id
-        qualityProgress = 0
-        qualityMsg = nil
-        defer { busyQualityID = nil }
+        guard qualityProgress[q.id] == nil else { return }
+        qualityProgress[q.id] = 0
+        qualityMsg[q.id] = nil
+        defer { qualityProgress.removeValue(forKey: q.id) }
         do {
             let local = try await VideoDownloadService.shared.download(q.url, headers: qualityHeaders(q)) { p in
-                Task { @MainActor in qualityProgress = p }
+                Task { @MainActor in qualityProgress[q.id] = p }
             }
             // 顺手下载封面作为 Live Photo 静帧（可选，失败不阻塞）
             var coverLocal: URL? = nil
             if let cover = coverImages.first {
                 coverLocal = try? await VideoDownloadService.shared.download(cover, headers: refererHeaders(cover), fileExtension: "jpg")
             }
-            await MainActor.run {
-                qualityProgress = 1
-                onConvert(local, coverLocal)
-            }
+            onConvert(local, coverLocal)
         } catch {
-            await MainActor.run { qualityMsg = "下载失败：\(error.localizedDescription)" }
+            qualityMsg[q.id] = "下载失败：\(error.localizedDescription)"
         }
     }
 }
