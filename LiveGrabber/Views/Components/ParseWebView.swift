@@ -10,7 +10,7 @@ struct ParseWebView: View {
     let initialURL: URL
     let prefillLink: String?
     /// 扫描到结果页的媒体列表时回调（图片直链 + 视频直链 + 页面 referer）
-    var onMediaParsed: ([String], [String], String?) -> Void = { _, _, _ in }
+    var onMediaParsed: ([String], [ParsedVideo], String?) -> Void = { _, _, _ in }
     var onImport: () -> Void = {}
     var onClose: () -> Void = {}
     /// 隐藏模式：不展示工具栏，仅后台加载网页（供「后台解析、前台等待」流程使用）
@@ -179,13 +179,164 @@ private let mediaScanScript = """
 })();
 """
 
+/// 抖音专用捕获脚本（仅抖音链接注入，documentStart 尽早装钩子）。
+/// 抖音直链是字节系 CDN（365yg/douyinvod/bytecdn 等），路径含 /video/tos/ 或查询含 mime_type=video，
+/// 无 .mp4 后缀，通用 isVid 识别不到 → 必须专属识别。
+/// 直链来源三条路并抓：① 结果页 <video> 预览元素；② 站点为算各清晰度大小而发起的 fetch/XHR 请求；
+/// ③ 逐行点击「复制」按钮（精确选择器 button[title="复制链接"]），经剪贴板钩子拿到带清晰度标签的直链。
+/// 小红书/B站不注入此脚本，行为完全不变。
+private let douyinScanScript = """
+(function(){
+  if(window.__lgMediaInstalled) return;
+  window.__lgMediaInstalled = true;
+  function post(m){ try{ window.webkit.messageHandlers.appDebug.postMessage(m); }catch(e){} }
+
+  // ===== 抖音 URL 识别 =====
+  function isVid(u){
+    if(!u || typeof u!=='string') return false;
+    if(u.indexOf('blob:')===0 || u.indexOf('data:')===0) return false;
+    var s = u.toLowerCase();
+    if(s.indexOf('/video/tos/')>=0) return true;
+    if(s.indexOf('mime_type=video')>=0) return true;
+    if(/(365yg|douyinvod|bytecdn|byteicdn|aweme|muscdn|ixigua|tiktokcdn|douyin)/.test(s) && s.indexOf('video')>=0) return true;
+    try{ var p=new URL(u, location.href); var path=p.pathname.toLowerCase(); var ext=path.indexOf('.')>=0?path.split('.').pop():''; if(['mp4','mov','m4v','webm','m3u8'].indexOf(ext)>=0) return true; }catch(e){}
+    return false;
+  }
+  function isImg(u){
+    if(!u || typeof u!=='string') return false;
+    if(u.indexOf('blob:')===0 || u.indexOf('data:')===0) return false;
+    try{ var p=new URL(u, location.href); var path=p.pathname.toLowerCase(); var ext=path.indexOf('.')>=0?path.split('.').pop():''; if(['jpg','jpeg','png','webp','gif','heic','avif','bmp'].indexOf(ext)>=0) return true; if(p.host.toLowerCase().indexOf('douyinpic')>=0) return true; }catch(e){}
+    return false;
+  }
+
+  // ===== 清晰度捕获存储（url -> {label,size,url}，带标签更新）=====
+  var Q = [];
+  var qSet = {};
+  function addQ(label, size, url){
+    if(!isVid(url)) return;
+    var ex = qSet[url];
+    if(ex){ if((label||size) && !ex.label){ ex.label = label||ex.label; ex.size = size||ex.size; } return; }
+    var e = {label:label||'', size:size||'', url:url};
+    qSet[url] = e; Q.push(e);
+    post('Q '+(label||'?')+' '+(size||'')+' '+url.substring(0,90));
+  }
+
+  // ===== 待打标签：点击某行「复制」前挂上该行清晰度，剪贴板钩子捕获时带上 =====
+  var pendLabel='', pendSize='';
+
+  // ===== 剪贴板钩子：复制按钮把直链写入剪贴板（即便非用户手势写失败，参数也已捕获）=====
+  try{
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      var ow = navigator.clipboard.writeText.bind(navigator.clipboard);
+      navigator.clipboard.writeText = function(t){
+        try{ if(typeof t==='string' && isVid(t)) addQ(pendLabel, pendSize, t); }catch(e){}
+        return ow(t);
+      };
+    }
+  }catch(e){}
+  try{
+    var oe = document.execCommand;
+    document.execCommand = function(){
+      try{
+        if(arguments[0] && (''+arguments[0]).toLowerCase()==='copy'){
+          var act = document.activeElement;
+          var v = (act && act.value) ? act.value : '';
+          if(!v){ try{ v = (window.getSelection && window.getSelection().toString())||''; }catch(e){} }
+          if(v && isVid(v)) addQ(pendLabel, pendSize, v);
+        }
+      }catch(e){}
+      return oe.apply(document, arguments);
+    };
+  }catch(e){}
+
+  // ===== 网络钩子：站点为算各清晰度大小而请求直链（fetch/XHR），无标签兜底 =====
+  try{
+    var of = window.fetch;
+    window.fetch = function(){
+      try{ var a=arguments[0]; var u=(typeof a==='string')?a:(a&&a.url); if(u && isVid(u)) addQ('','',u); }catch(e){}
+      return of.apply(this, arguments);
+    };
+  }catch(e){}
+  try{
+    var oo = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function(){
+      try{ var u=arguments[1]; if(u && isVid(u)) addQ('','',u); }catch(e){}
+      return oo.apply(this, arguments);
+    };
+  }catch(e){}
+
+  // ===== 逐行点击清晰度「复制」按钮（一次一行，给异步剪贴板写留时间），拿到带标签直链 =====
+  var clickIdx = 0;
+  function clickOneQuality(){
+    var cps = document.querySelectorAll('button[title="复制链接"]');
+    if(!cps || cps.length===0) return false;   // 清晰度区还没渲染
+    if(clickIdx >= cps.length) return true;     // 全部点过
+    var cp = cps[clickIdx];
+    var node = cp, rowText='';
+    for(var up=0; up<5 && node; up++){
+      node = node.parentElement;
+      if(!node) break;
+      var t = node.textContent||'';
+      if(/(\\d+\\s?p|超高清|原画|高清|标清)/.test(t)){ rowText=t; break; }
+    }
+    var qm = rowText.match(/(\\d+\\s?p|超高清|原画|高清|标清)/i);
+    pendLabel = qm ? qm[1].replace(/\\s+/g,'') : '';
+    var sm = rowText.match(/([\\d.]+)\\s?MB/i);
+    pendSize = sm ? sm[1]+'MB' : '';
+    try{ cp.click(); post('CLICK_Q idx='+clickIdx+' label='+pendLabel+' size='+pendSize); }catch(e){}
+    clickIdx++;
+    return true;
+  }
+
+  // ===== DOM 扫描：封面图 + 默认 <video> 预览 =====
+  function scan(){
+    var imgs=[], vids=[];
+    var im=document.images||[];
+    for(var i=0;i<im.length;i++){ var s=im[i].src||im[i].currentSrc||''; if(!isImg(s)) continue; var w=im[i].naturalWidth||im[i].width||0; if(w>0&&w<60) continue; if(imgs.indexOf(s)<0) imgs.push(s); }
+    var vs=document.querySelectorAll('video');
+    for(var j=0;j<vs.length;j++){ var v=vs[j]; var src=v.src||v.currentSrc||(v.querySelector&&v.querySelector('source')?v.querySelector('source').src:'')||''; if(!isVid(src)) continue; if(vids.indexOf(src)<0) vids.push(src); }
+    return {images:imgs, videos:vids};
+  }
+
+  var lastSig='';
+  function tick(){
+    clickOneQuality();
+    var m = scan();
+    var quals = Q.slice();
+    for(var k=0;k<m.videos.length;k++){ var u=m.videos[k]; if(!qSet[u]) quals.push({label:'',size:'',url:u}); }
+    var preview = m.videos.length? m.videos[0] : (Q.length? Q[0].url : '');
+    var has = m.images.length>0 || preview || quals.length>0;
+    if(!has) return;
+    var sig = m.images.join('|')+'##'+preview+'##'+quals.map(function(x){return x.url;}).join('|');
+    if(sig===lastSig) return;
+    lastSig=sig;
+    post('MEDIA images='+m.images.length+' preview='+(preview?1:0)+' quals='+quals.length);
+    try{
+      window.webkit.messageHandlers.appCapture.postMessage({
+        type:'media', images:m.images,
+        videos: (preview||quals.length)? [{previewURL:preview, qualities:quals, referer:location.href}] : [],
+        referer: location.href
+      });
+    }catch(e){}
+  }
+  setInterval(tick, 900);
+  setTimeout(tick, 600);
+})();
+"""
+
 struct WebViewRepresentable: UIViewRepresentable {
     let url: URL
     let prefillLink: String?
     let store: WebViewStore
-    let onMediaParsed: ([String], [String], String?) -> Void
+    let onMediaParsed: ([String], [ParsedVideo], String?) -> Void
     /// 是否后台隐藏模式：隐藏模式下拦截一切离开解析主域的跨域导航（ceee6d9 修复）
     let hidden: Bool
+
+    /// 是否抖音链接：抖音走独立脚本（捕获多清晰度直链），其他平台用通用扫描脚本，互不影响
+    private var isDouyin: Bool {
+        guard let l = prefillLink?.lowercased(), !l.isEmpty else { return false }
+        return l.contains("douyin") || l.contains("iesdouyin")
+    }
 
     func makeCoordinator() -> WebViewCoordinator {
         WebViewCoordinator(onMediaParsed: onMediaParsed, prefillLink: prefillLink,
@@ -196,9 +347,15 @@ struct WebViewRepresentable: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
-        // 注入媒体扫描脚本（documentEnd，页面脚本之后）
-        let userScript = WKUserScript(source: mediaScanScript, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
-        config.userContentController.addUserScript(userScript)
+        // 抖音走独立捕获脚本（documentStart，尽早装钩子捕获多清晰度直链）；
+        // 其他平台（小红书/B站等）用通用扫描脚本（documentEnd），保持不变、互不影响。
+        if isDouyin {
+            let douyinScript = WKUserScript(source: douyinScanScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+            config.userContentController.addUserScript(douyinScript)
+        } else {
+            let userScript = WKUserScript(source: mediaScanScript, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
+            config.userContentController.addUserScript(userScript)
+        }
         config.userContentController.add(context.coordinator, name: "appDebug")
         config.userContentController.add(context.coordinator, name: "appCapture")
         let wv = WKWebView(frame: .zero, configuration: config)
@@ -218,7 +375,7 @@ struct WebViewRepresentable: UIViewRepresentable {
 }
 
 final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-    let onMediaParsed: ([String], [String], String?) -> Void
+    let onMediaParsed: ([String], [ParsedVideo], String?) -> Void
     private var didPrefill = false
     private let prefillLink: String?
     /// 已回传的媒体集合签名，避免重复弹出原生页
@@ -228,7 +385,7 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
     /// 解析主域（如 "dy.kukutool.com"）：隐藏模式下仅允许该域（含子域）内的导航
     private let baseHost: String
 
-    init(onMediaParsed: @escaping ([String], [String], String?) -> Void,
+    init(onMediaParsed: @escaping ([String], [ParsedVideo], String?) -> Void,
          prefillLink: String?,
          hidden: Bool,
          baseHost: String) {
@@ -236,6 +393,19 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
         self.prefillLink = prefillLink
         self.hidden = hidden
         self.baseHost = baseHost
+    }
+
+    /// 抖音系 CDN 主机下载需带 Referer: https://www.douyin.com 规避 403
+    private static func isDouyinCDN(_ urlString: String) -> Bool {
+        guard let host = URL(string: urlString)?.host?.lowercased() else { return false }
+        return host.contains("365yg") || host.contains("douyinvod") || host.contains("bytecdn")
+            || host.contains("byteicdn") || host.contains("aweme") || host.contains("muscdn")
+            || host.contains("ixigua") || host.contains("douyin") || host.contains("tiktokcdn")
+    }
+
+    private static func refererForCDN(_ urlString: String, pageReferer: String?) -> String? {
+        if isDouyinCDN(urlString) { return "https://www.douyin.com" }
+        return pageReferer
     }
 
     // MARK: - WKScriptMessageHandler（接收诊断 / 媒体列表）
@@ -248,15 +418,43 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
         if message.name == "appCapture" {
             guard let dict = message.body as? [String: Any],
                   let type = dict["type"] as? String, type == "media",
-                  let images = dict["images"] as? [String],
-                  let videos = dict["videos"] as? [String] else { return }
-            let referer = dict["referer"] as? String
-            let sig = images.joined(separator: "|") + "##" + videos.joined(separator: "|")
+                  let images = dict["images"] as? [String] else { return }
+            let pageReferer = dict["referer"] as? String
+
+            // 两种 videos 格式：通用脚本回 [String]；抖音脚本回 [{previewURL,qualities,referer}]
+            var parsedVideos: [ParsedVideo] = []
+            if let rich = dict["videos"] as? [[String: Any]] {
+                for rv in rich {
+                    let preview = rv["previewURL"] as? String ?? ""
+                    let vReferer = rv["referer"] as? String ?? pageReferer
+                    var quals: [VideoQuality] = []
+                    if let qa = rv["qualities"] as? [[String: Any]] {
+                        for q in qa {
+                            guard let u = q["url"] as? String, !u.isEmpty else { continue }
+                            let label = q["label"] as? String ?? ""
+                            let size = q["size"] as? String
+                            quals.append(VideoQuality(label: label, size: size, url: u,
+                                                      referer: Self.refererForCDN(u, pageReferer: vReferer)))
+                        }
+                    }
+                    let p = preview.isEmpty ? (quals.first?.url ?? "") : preview
+                    guard !p.isEmpty || !quals.isEmpty else { continue }
+                    parsedVideos.append(ParsedVideo(previewURL: p, qualities: quals,
+                                                    referer: Self.refererForCDN(p, pageReferer: vReferer)))
+                }
+            } else if let plain = dict["videos"] as? [String] {
+                for u in plain where !u.isEmpty {
+                    parsedVideos.append(ParsedVideo(previewURL: u, qualities: [],
+                                                    referer: Self.refererForCDN(u, pageReferer: pageReferer)))
+                }
+            }
+
+            let sig = images.joined(separator: "|") + "##" + parsedVideos.map { $0.selectedURL }.joined(separator: "|")
             guard sig != lastSig else { return }
             lastSig = sig
-            print("[ParseWebView][Media] images=\(images.count) videos=\(videos.count) referer=\(referer ?? "")")
+            print("[ParseWebView][Media] images=\(images.count) videos=\(parsedVideos.count) quals=\(parsedVideos.first?.qualities.count ?? 0) referer=\(pageReferer ?? "")")
             DispatchQueue.main.async { [weak self] in
-                self?.onMediaParsed(images, videos, referer)
+                self?.onMediaParsed(images, parsedVideos, pageReferer)
             }
         }
     }

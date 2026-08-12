@@ -4,7 +4,7 @@ import UIKit
 
 /// 视频编辑来源：远程直链（需下载）或本地文件。
 enum VideoEditSource {
-    case remote(url: String, referer: String?)
+    case remote(url: String, referer: String?, qualities: [VideoQuality] = [])
     case local(URL)
 }
 
@@ -29,7 +29,7 @@ final class VideoEditViewModel: ObservableObject {
         do {
             let url: URL
             switch source {
-            case .remote(let remote, let referer):
+            case .remote(let remote, let referer, _):
                 var headers: [String: String] = [:]
                 if let referer = referer, !referer.isEmpty { headers["Referer"] = referer }
                 url = try await VideoDownloadService.shared.download(remote, headers: headers)

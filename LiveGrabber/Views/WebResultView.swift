@@ -9,7 +9,7 @@ import UIKit
 /// - 视频：列表展示，每项带封面缩略图（限制在固定容器内），点击封面**抽屉式预览播放**，并提供「转为实况图」入口。
 struct WebResultView: View {
     let images: [String]
-    let videos: [String]
+    let videos: [ParsedVideo]
     let referer: String?
     /// 来源平台，用于平台相关展示（如 bilibili 时图片部分即视频封面）
     let platform: Platform
@@ -32,7 +32,7 @@ struct WebResultView: View {
     @State private var saveImageProgress: Double = 0
     @State private var statusMessage: String?
     @State private var previewImage: String?
-    @State private var previewVideo: String?
+    @State private var previewVideo: ParsedVideo?
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: 110, maximum: 160), spacing: 10)]
@@ -86,9 +86,11 @@ struct WebResultView: View {
                 onClose: { previewImage = nil }
             )
         }
-        .sheet(item: $previewVideo) { url in
+        .sheet(item: $previewVideo) { video in
             VideoDrawerView(
-                source: .remote(url: url, referer: refererFor(url)),
+                source: .remote(url: video.selectedURL,
+                                referer: video.referer ?? refererFor(video.selectedURL),
+                                qualities: video.qualities),
                 onConvert: onConvert
             )
         }
@@ -169,25 +171,32 @@ struct WebResultView: View {
                 .padding(.horizontal, 16)
 
             VStack(spacing: 10) {
-                ForEach(Array(videos.enumerated()), id: \.element) { idx, url in
+                ForEach(Array(videos.enumerated()), id: \.element.id) { idx, video in
                     HStack(spacing: 12) {
                         // 封面缩略图（限制在固定容器内，点击预览播放）
-                        videoThumb(url: url)
+                        videoThumb(url: video.selectedURL)
                             .frame(width: 84, height: 84)
                             .clipped()
                             .overlay(Rectangle().stroke(.black, lineWidth: 2))
                             .contentShape(Rectangle())
-                            .onTapGesture { previewVideo = url }
+                            .onTapGesture { previewVideo = video }
 
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("视频 \(idx + 1)")
+                            Text(video.qualities.count > 1 ? "视频 \(idx + 1) · \(video.qualities.count) 种清晰度" : "视频 \(idx + 1)")
                                 .font(.system(size: 13, weight: .black))
                                 .foregroundColor(.black)
-                            Text("点击封面可预览播放")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundColor(.gray)
+                            if video.qualities.count > 1 {
+                                Text(video.qualities.map { $0.label + ($0.size.map { " (\($0))" } ?? "") }.joined(separator: " / "))
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundColor(.gray)
+                                    .lineLimit(2)
+                            } else {
+                                Text("点击封面可预览播放")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundColor(.gray)
+                            }
                             Button {
-                                previewVideo = url
+                                previewVideo = video
                             } label: {
                                 Text("转为实况图")
                                     .font(.system(size: 12, weight: .black))
@@ -252,6 +261,13 @@ struct WebResultView: View {
            let host = u.host?.lowercased(),
            host.contains("hdslb") || host.contains("bilibili") {
             return "https://www.bilibili.com"
+        }
+        if let u = URL(string: urlString),
+           let host = u.host?.lowercased(),
+           host.contains("365yg") || host.contains("douyinvod") || host.contains("bytecdn")
+            || host.contains("byteicdn") || host.contains("aweme") || host.contains("muscdn")
+            || host.contains("ixigua") || host.contains("douyin") || host.contains("douyinpic") {
+            return "https://www.douyin.com"
         }
         return referer
     }
@@ -385,6 +401,13 @@ private struct ImagePreviewCarousel: View {
            let host = u.host?.lowercased(),
            host.contains("hdslb") || host.contains("bilibili") {
             return "https://www.bilibili.com"
+        }
+        if let u = URL(string: urlString),
+           let host = u.host?.lowercased(),
+           host.contains("365yg") || host.contains("douyinvod") || host.contains("bytecdn")
+            || host.contains("byteicdn") || host.contains("aweme") || host.contains("muscdn")
+            || host.contains("ixigua") || host.contains("douyin") || host.contains("douyinpic") {
+            return "https://www.douyin.com"
         }
         return referer
     }
@@ -747,6 +770,36 @@ struct VideoDrawerView: View {
     @State private var savingVideo = false
     @State private var saveVideoProgress: Double = 0
     @State private var saveVideoMsg: String?
+    /// 当前选中的清晰度；nil 时默认用第一档
+    @State private var selectedQuality: VideoQuality?
+
+    /// 多清晰度列表（仅远程多清晰度平台非空）
+    private var qualities: [VideoQuality] {
+        if case .remote(_, _, let q) = source { return q }
+        return []
+    }
+    private var refererValue: String? {
+        if case .remote(_, let r, _) = source { return r }
+        return nil
+    }
+    private var currentQuality: VideoQuality? { selectedQuality ?? qualities.first }
+    /// 当前应加载/下载的直链：选中清晰度优先，否则远程默认地址
+    private var effectiveURL: String? {
+        if let q = currentQuality { return q.url }
+        if case .remote(let u, _, _) = source { return u }
+        return nil
+    }
+    private var effectiveReferer: String? { currentQuality?.referer ?? refererValue }
+
+    private func loadCurrent() async {
+        switch source {
+        case .remote:
+            guard let u = effectiveURL else { return }
+            await vm.load(source: .remote(url: u, referer: effectiveReferer, qualities: qualities))
+        case .local(let l):
+            await vm.load(source: .local(l))
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -805,6 +858,29 @@ struct VideoDrawerView: View {
                         .padding(.horizontal, 12)
                 }
 
+                // 多清晰度选择（抖音等）：切换即重载对应直链
+                if qualities.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(qualities) { q in
+                                Button {
+                                    selectedQuality = q
+                                } label: {
+                                    Text((q.label.isEmpty ? "清晰度" : q.label) + (q.size.map { " \($0)" } ?? ""))
+                                        .font(.system(size: 12, weight: .black))
+                                        .foregroundColor(.black)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(currentQuality?.id == q.id ? BrutalistColors.green : .white)
+                                        .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                    }
+                    .padding(.bottom, 6)
+                }
+
                 Spacer()
 
                 if let msg = saveVideoMsg {
@@ -845,7 +921,10 @@ struct VideoDrawerView: View {
                 .padding(.bottom, 20)
             }
         }
-        .task { await vm.load(source: source) }
+        .task { await loadCurrent() }
+        .onChange(of: selectedQuality) { _ in
+            Task { await loadCurrent() }
+        }
         .onDisappear {
             vm.player?.pause()
             vm.player = nil
@@ -868,9 +947,12 @@ struct VideoDrawerView: View {
         do {
             let url: URL
             switch source {
-            case .remote(let remote, let referer):
+            case .remote:
+                guard let remote = effectiveURL, !remote.isEmpty else {
+                    throw NSError(domain: "VideoDrawer", code: -1, userInfo: [NSLocalizedDescriptionKey: "无效的视频地址"])
+                }
                 var headers: [String: String] = [:]
-                if let referer = referer, !referer.isEmpty { headers["Referer"] = referer }
+                if let referer = effectiveReferer, !referer.isEmpty { headers["Referer"] = referer }
                 url = try await VideoDownloadService.shared.download(remote, headers: headers) { p in
                     Task { @MainActor in saveVideoProgress = p }
                 }
