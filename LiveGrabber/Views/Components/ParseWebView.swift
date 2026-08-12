@@ -190,6 +190,8 @@ private let douyinScanScript = """
   if(window.__lgMediaInstalled) return;
   window.__lgMediaInstalled = true;
   function post(m){ try{ window.webkit.messageHandlers.appDebug.postMessage(m); }catch(e){} }
+  window.addEventListener('error', function(e){ try{ post('JS_ERR '+(e.message||e)); }catch(_){} });
+  post('DOUYIN_SCRIPT_OK');
 
   // ===== 抖音 URL 识别 =====
   function isVid(u){
@@ -299,11 +301,18 @@ private let douyinScanScript = """
   }
 
   var lastSig='';
+  var tickCount=0;
   function tick(){
-    clickOneQuality();
-    var m = scan();
+    tickCount++;
+    try{ clickOneQuality(); }catch(e){ post('CLICK_ERR '+e); }
+    var m;
+    try{ m = scan(); }catch(e){ post('SCAN_ERR '+e); return; }
     var quals = Q.slice();
     for(var k=0;k<m.videos.length;k++){ var u=m.videos[k]; if(!qSet[u]) quals.push({label:'',size:'',url:u}); }
+    if(tickCount % 5 === 0){
+      var btnCount=0; try{ btnCount=document.querySelectorAll('button[title="复制链接"]').length; }catch(e){}
+      post('TICK t='+tickCount+' imgs='+m.images.length+' vids='+m.videos.length+' Q='+Q.length+' copyBtns='+btnCount+' url='+location.href.substring(0,50));
+    }
     var preview = m.videos.length? m.videos[0] : (Q.length? Q[0].url : '');
     var has = m.images.length>0 || preview || quals.length>0;
     if(!has) return;

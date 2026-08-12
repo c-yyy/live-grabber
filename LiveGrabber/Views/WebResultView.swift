@@ -33,6 +33,10 @@ struct WebResultView: View {
     @State private var statusMessage: String?
     @State private var previewImage: String?
     @State private var previewVideo: ParsedVideo?
+    /// 抖音等多清晰度：正在保存/转换的清晰度 id 与进度（下载只在用户点击时发生，不自动播放/预下载）
+    @State private var busyQualityID: UUID?
+    @State private var qualityProgress: Double = 0
+    @State private var qualityMsg: String?
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: 110, maximum: 160), spacing: 10)]
@@ -172,46 +176,11 @@ struct WebResultView: View {
 
             VStack(spacing: 10) {
                 ForEach(Array(videos.enumerated()), id: \.element.id) { idx, video in
-                    HStack(spacing: 12) {
-                        // 封面缩略图（限制在固定容器内，点击预览播放）
-                        videoThumb(url: video.selectedURL)
-                            .frame(width: 84, height: 84)
-                            .clipped()
-                            .overlay(Rectangle().stroke(.black, lineWidth: 2))
-                            .contentShape(Rectangle())
-                            .onTapGesture { previewVideo = video }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(video.qualities.count > 1 ? "视频 \(idx + 1) · \(video.qualities.count) 种清晰度" : "视频 \(idx + 1)")
-                                .font(.system(size: 13, weight: .black))
-                                .foregroundColor(.black)
-                            if video.qualities.count > 1 {
-                                Text(video.qualities.map { $0.label + ($0.size.map { " (\($0))" } ?? "") }.joined(separator: " / "))
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundColor(.gray)
-                                    .lineLimit(2)
-                            } else {
-                                Text("点击封面可预览播放")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundColor(.gray)
-                            }
-                            Button {
-                                previewVideo = video
-                            } label: {
-                                Text("转为实况图")
-                                    .font(.system(size: 12, weight: .black))
-                                    .foregroundColor(.black)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(BrutalistColors.pink)
-                                    .overlay(Rectangle().stroke(.black, lineWidth: 2))
-                            }
-                        }
-                        Spacer(minLength: 0)
+                    if platform == .douyin {
+                        douyinVideoCard(video, idx: idx)
+                    } else {
+                        videoDrawerRow(video, idx: idx)
                     }
-                    .padding(10)
-                    .background(.white)
-                    .overlay(Rectangle().stroke(.black, lineWidth: 2))
                 }
             }
             .padding(.horizontal, 16)
@@ -247,6 +216,111 @@ struct WebResultView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
         )
+    }
+
+    /// 小红书/B站等单视频：封面缩略图 + 抽屉预览（保留原自动播放预览逻辑）
+    private func videoDrawerRow(_ video: ParsedVideo, idx: Int) -> some View {
+        HStack(spacing: 12) {
+            videoThumb(url: video.selectedURL)
+                .frame(width: 84, height: 84)
+                .clipped()
+                .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                .contentShape(Rectangle())
+                .onTapGesture { previewVideo = video }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("视频 \(idx + 1)")
+                    .font(.system(size: 13, weight: .black))
+                    .foregroundColor(.black)
+                Text("点击封面可预览播放")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(.gray)
+                Button {
+                    previewVideo = video
+                } label: {
+                    Text("转为实况图")
+                        .font(.system(size: 12, weight: .black))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(BrutalistColors.pink)
+                        .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(.white)
+        .overlay(Rectangle().stroke(.black, lineWidth: 2))
+    }
+
+    /// 抖音等多清晰度视频：封面 + 各清晰度列表。
+    /// 不自动播放、不预下载视频——只有用户点「保存」或「实况图」时才下载对应直链。
+    private func douyinVideoCard(_ video: ParsedVideo, idx: Int) -> some View {
+        let items: [VideoQuality] = video.qualities.isEmpty
+            ? [VideoQuality(label: "视频", size: nil, url: video.previewURL, referer: video.referer)]
+            : video.qualities
+        return VStack(alignment: .leading, spacing: 10) {
+            // 封面（用图片直链加载，不下载视频）
+            if let cover = coverImages.first {
+                ImageThumbnailView(url: cover, referer: refererFor(cover))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 180)
+                    .clipped()
+                    .overlay(Rectangle().stroke(.black, lineWidth: 2))
+            }
+
+            Text("视频 \(idx + 1) · \(items.count) 种清晰度")
+                .font(.system(size: 13, weight: .black))
+                .foregroundColor(.black)
+
+            ForEach(items) { q in
+                HStack(spacing: 10) {
+                    Text((q.label.isEmpty ? "清晰度" : q.label) + (q.size.map { " · \($0)" } ?? ""))
+                        .font(.system(size: 13, weight: .black))
+                        .foregroundColor(.black)
+                    Spacer()
+                    if busyQualityID == q.id {
+                        ProgressView(value: qualityProgress)
+                            .progressViewStyle(LinearProgressViewStyle(tint: .black))
+                            .frame(width: 80)
+                    } else {
+                        Button { Task { await saveQuality(q) } } label: {
+                            Text("保存")
+                                .font(.system(size: 12, weight: .black))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(busyQualityID == nil ? BrutalistColors.green : BrutalistColors.gray)
+                                .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                        }
+                        .disabled(busyQualityID != nil)
+                        Button { Task { await convertQuality(q) } } label: {
+                            Text("实况图")
+                                .font(.system(size: 12, weight: .black))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(busyQualityID == nil ? BrutalistColors.pink : BrutalistColors.gray)
+                                .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                        }
+                        .disabled(busyQualityID != nil)
+                    }
+                }
+                .padding(10)
+                .background(.white)
+                .overlay(Rectangle().stroke(.black, lineWidth: 2))
+            }
+
+            if let msg = qualityMsg {
+                Text(msg)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(.black)
+            }
+        }
+        .padding(10)
+        .background(BrutalistColors.offWhite)
+        .overlay(Rectangle().stroke(.black, lineWidth: 2))
     }
 
     // MARK: - 保存逻辑
@@ -329,6 +403,61 @@ struct WebResultView: View {
             return ["Referer": r]
         }
         return [:]
+    }
+
+    // MARK: - 抖音清晰度：按需下载（保存 / 转实况图）
+
+    private func qualityHeaders(_ q: VideoQuality) -> [String: String] {
+        let r = q.referer ?? refererFor(q.url)
+        if let r = r, !r.isEmpty { return ["Referer": r] }
+        return [:]
+    }
+
+    /// 保存某一清晰度：此时才下载对应直链 → 存相册
+    private func saveQuality(_ q: VideoQuality) async {
+        guard busyQualityID == nil else { return }
+        busyQualityID = q.id
+        qualityProgress = 0
+        qualityMsg = nil
+        defer { busyQualityID = nil }
+        do {
+            let local = try await VideoDownloadService.shared.download(q.url, headers: qualityHeaders(q)) { p in
+                Task { @MainActor in qualityProgress = p }
+            }
+            try await PhotoLibraryService.shared.saveVideo(url: local)
+            try? FileManager.default.removeItem(at: local)
+            await MainActor.run {
+                qualityProgress = 1
+                qualityMsg = "已保存 \(q.label.isEmpty ? "视频" : q.label) 到相册"
+            }
+        } catch {
+            await MainActor.run { qualityMsg = "保存失败：\(error.localizedDescription)" }
+        }
+    }
+
+    /// 转实况图：此时才下载对应直链 + 封面 → 交给转换流程
+    private func convertQuality(_ q: VideoQuality) async {
+        guard busyQualityID == nil else { return }
+        busyQualityID = q.id
+        qualityProgress = 0
+        qualityMsg = nil
+        defer { busyQualityID = nil }
+        do {
+            let local = try await VideoDownloadService.shared.download(q.url, headers: qualityHeaders(q)) { p in
+                Task { @MainActor in qualityProgress = p }
+            }
+            // 顺手下载封面作为 Live Photo 静帧（可选，失败不阻塞）
+            var coverLocal: URL? = nil
+            if let cover = coverImages.first {
+                coverLocal = try? await VideoDownloadService.shared.download(cover, headers: refererHeaders(cover), fileExtension: "jpg")
+            }
+            await MainActor.run {
+                qualityProgress = 1
+                onConvert(local, coverLocal)
+            }
+        } catch {
+            await MainActor.run { qualityMsg = "下载失败：\(error.localizedDescription)" }
+        }
     }
 }
 
