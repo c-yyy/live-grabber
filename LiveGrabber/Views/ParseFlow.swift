@@ -2,7 +2,8 @@ import SwiftUI
 
 /// 单个清晰度的视频直链（抖音等多清晰度平台）。
 struct VideoQuality: Identifiable, Hashable {
-    let id = UUID()
+    /// 用 url 作为稳定 id：增量回传重建对象时 id 不变，避免列表/进度状态闪烁
+    var id: String { url }
     /// 清晰度标签，如 "540p" / "720p" / "1080p" / "超高清"；未知时为空串
     let label: String
     /// 文件大小，如 "30.5MB"；未知时为 nil
@@ -14,7 +15,8 @@ struct VideoQuality: Identifiable, Hashable {
 /// 解析到的视频：默认/预览直链 + 可选的多清晰度列表。
 /// 非多清晰度平台（小红书/B站等）qualities 为空，仅用 previewURL。
 struct ParsedVideo: Identifiable, Hashable {
-    let id = UUID()
+    /// 用 previewURL 作为稳定 id
+    var id: String { previewURL }
     let previewURL: String
     let qualities: [VideoQuality]
     let referer: String?
@@ -112,7 +114,10 @@ struct WebParseFlow: View {
                     if let existing = flow.mediaResult, existing.videos.count > 0, videos.count == 0 {
                         return
                     }
-                    let sig = images.joined(separator: "|") + "##" + videos.map { $0.selectedURL }.joined(separator: "|")
+                    // 签名含全部清晰度（label+url），确保后续更全的清晰度回传能更新结果页
+                    let sig = images.joined(separator: "|") + "##" + videos.map { v in
+                        v.previewURL + ";" + v.qualities.map { $0.label + $0.url }.joined(separator: ",")
+                    }.joined(separator: "|")
                     guard sig != lastMediaSig else { return }
                     lastMediaSig = sig
                     flow.mediaResult = MediaResult(images: images, videos: videos, referer: referer, platform: detectedPlatform)

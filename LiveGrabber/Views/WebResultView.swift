@@ -33,8 +33,8 @@ struct WebResultView: View {
     @State private var statusMessage: String?
     @State private var previewImage: String?
     @State private var previewVideo: ParsedVideo?
-    /// 抖音等多清晰度：正在保存/转换的清晰度 id 与进度（下载只在用户点击时发生，不自动播放/预下载）
-    @State private var busyQualityID: UUID?
+    /// 抖音等多清晰度：正在保存/转换的清晰度 id（= 该清晰度 url）与进度（下载只在用户点击时发生，不自动播放/预下载）
+    @State private var busyQualityID: String?
     @State private var qualityProgress: Double = 0
     @State private var qualityMsg: String?
 
@@ -261,12 +261,9 @@ struct WebResultView: View {
             ? [VideoQuality(label: "视频", size: nil, url: video.previewURL, referer: video.referer)]
             : video.qualities
         return VStack(alignment: .leading, spacing: 10) {
-            // 封面（用图片直链加载，不下载视频）
+            // 封面（用图片直链加载，不下载视频）；按原视频宽高比完整展示（竖屏不裁成横屏）
             if let cover = coverImages.first {
-                ImageThumbnailView(url: cover, referer: refererFor(cover))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 180)
-                    .clipped()
+                NaturalCoverView(url: cover, referer: refererFor(cover))
                     .overlay(Rectangle().stroke(.black, lineWidth: 2))
             }
 
@@ -860,6 +857,58 @@ private struct ImageThumbnailView: View {
                 MediaPlaceholder(isLoading: false)
             } else {
                 MediaPlaceholder(isLoading: true)
+            }
+        }
+        .clipped()
+        .onAppear { load() }
+    }
+
+    private func load() {
+        guard image == nil else { return }
+        guard let u = URL(string: url) else { failed = true; return }
+        var headers: [String: String] = [:]
+        if let r = referer, !r.isEmpty { headers["Referer"] = r }
+        Task {
+            do {
+                let local = try await VideoDownloadService.shared.download(
+                    url, headers: headers, fileExtension: "jpg")
+                if let img = UIImage(contentsOfFile: local.path) {
+                    await MainActor.run { image = img }
+                } else {
+                    await MainActor.run { failed = true }
+                }
+                try? FileManager.default.removeItem(at: local)
+            } catch {
+                await MainActor.run { failed = true }
+            }
+        }
+    }
+}
+
+// MARK: - 原比例封面（按图片自身宽高比完整展示，不裁剪）
+
+/// 抖音视频封面：下载图片后按原宽高比 scaledToFit 完整展示（竖屏视频封面不再被裁成横屏）。
+private struct NaturalCoverView: View {
+    let url: String
+    let referer: String?
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let img = image {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity)
+            } else if failed {
+                MediaPlaceholder(isLoading: false)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 200)
+            } else {
+                MediaPlaceholder(isLoading: true)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 200)
             }
         }
         .clipped()

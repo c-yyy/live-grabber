@@ -307,13 +307,17 @@ private let douyinScanScript = """
     try{ clickOneQuality(); }catch(e){ post('CLICK_ERR '+e); }
     var m;
     try{ m = scan(); }catch(e){ post('SCAN_ERR '+e); return; }
+    // 清晰度列表：有带标签的捕获时只用它们（避免 DOM 预览 <video> 混入一条无标签项）；
+    // 仅在没有任何捕获时才回退用 DOM <video> 直链。
     var quals = Q.slice();
-    for(var k=0;k<m.videos.length;k++){ var u=m.videos[k]; if(!qSet[u]) quals.push({label:'',size:'',url:u}); }
+    if(quals.length===0){
+      for(var k=0;k<m.videos.length;k++){ var u=m.videos[k]; if(!qSet[u]) quals.push({label:'',size:'',url:u}); }
+    }
     if(tickCount % 5 === 0){
       var btnCount=0; try{ btnCount=document.querySelectorAll('button[title="复制链接"]').length; }catch(e){}
       post('TICK t='+tickCount+' imgs='+m.images.length+' vids='+m.videos.length+' Q='+Q.length+' copyBtns='+btnCount+' url='+location.href.substring(0,50));
     }
-    var preview = m.videos.length? m.videos[0] : (Q.length? Q[0].url : '');
+    var preview = Q.length? Q[0].url : (m.videos.length? m.videos[0] : '');
     var has = m.images.length>0 || preview || quals.length>0;
     if(!has) return;
     var sig = m.images.join('|')+'##'+preview+'##'+quals.map(function(x){return x.url;}).join('|');
@@ -458,7 +462,10 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageH
                 }
             }
 
-            let sig = images.joined(separator: "|") + "##" + parsedVideos.map { $0.selectedURL }.joined(separator: "|")
+            // 签名需包含全部清晰度（label+url），否则后续更全的清晰度回传会因首档 URL 不变而被去重丢弃
+            let sig = images.joined(separator: "|") + "##" + parsedVideos.map { v in
+                v.previewURL + ";" + v.qualities.map { $0.label + $0.url }.joined(separator: ",")
+            }.joined(separator: "|")
             guard sig != lastSig else { return }
             lastSig = sig
             print("[ParseWebView][Media] images=\(images.count) videos=\(parsedVideos.count) quals=\(parsedVideos.first?.qualities.count ?? 0) referer=\(pageReferer ?? "")")
