@@ -37,8 +37,8 @@ struct WebResultView: View {
     @State private var qualityProgress: [String: Double] = [:]
     /// 各清晰度结果提示（qualityId=url → 文案）
     @State private var qualityMsg: [String: String] = [:]
-    /// 超过该体积（MB）则不展示「转实况图」——实况图仅保留约 3 秒画面，源文件太大转换慢且不划算
-    private let livePhotoMaxMB: Double = 50
+    /// 体积兜底阈值（MB）：超过则不展示「转实况图」。主判定按清晰度（>1080p 不转），此为体积兜底。
+    private let livePhotoMaxMB: Double = 100
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: 110, maximum: 160), spacing: 10)]
@@ -263,18 +263,26 @@ struct WebResultView: View {
             ? [VideoQuality(label: "视频", size: nil, url: video.previewURL, referer: video.referer)]
             : video.qualities
         return VStack(alignment: .leading, spacing: 10) {
-            // 封面：与图片同款描边卡片样式 + 播放角标；点击抽屉弹出播放（默认第一个清晰度）
-            if let cover = coverImages.first {
-                NaturalCoverView(url: cover, referer: refererFor(cover))
-                    .overlay(Rectangle().stroke(.black, lineWidth: 2))
-                    .overlay(playBadge)
-                    .contentShape(Rectangle())
-                    .onTapGesture { previewVideo = video }
+            HStack(alignment: .top, spacing: 12) {
+                // 封面缩略图：尺寸/描边与图片列表一致，scaledToFit 保持原比例完整展示（不裁剪）；
+                // 点击抽屉弹出播放（默认第一个清晰度）
+                if let cover = coverImages.first {
+                    VideoCoverThumb(url: cover, referer: refererFor(cover))
+                        .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                        .overlay(playBadge)
+                        .contentShape(Rectangle())
+                        .onTapGesture { previewVideo = video }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("视频 \(idx + 1) · \(items.count) 种清晰度")
+                        .font(.system(size: 13, weight: .black))
+                        .foregroundColor(.black)
+                    Text("点击封面播放预览")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.gray)
+                }
+                Spacer(minLength: 0)
             }
-
-            Text("视频 \(idx + 1) · \(items.count) 种清晰度")
-                .font(.system(size: 13, weight: .black))
-                .foregroundColor(.black)
 
             ForEach(items) { q in
                 qualityRow(q)
@@ -289,19 +297,19 @@ struct WebResultView: View {
     private var playBadge: some View {
         Circle()
             .fill(Color.black.opacity(0.45))
-            .frame(width: 44, height: 44)
+            .frame(width: 32, height: 32)
             .overlay(
                 Image(systemName: "play.fill")
-                    .font(.system(size: 18, weight: .black))
+                    .font(.system(size: 13, weight: .black))
                     .foregroundColor(.white)
-                    .offset(x: 2)
+                    .offset(x: 1)
             )
     }
 
     /// 单个清晰度行：保存 / 转实况图（过大则不显示转实况图并给提示）；下载中显示绿色进度条+百分比；可并行
     private func qualityRow(_ q: VideoQuality) -> some View {
         let progress = qualityProgress[q.id]
-        let tooBig = isTooBigForLivePhoto(q)
+        let tooBig = shouldHideConvert(q)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 Text((q.label.isEmpty ? "清晰度" : q.label) + (q.size.map { " · \($0)" } ?? ""))
@@ -345,7 +353,7 @@ struct WebResultView: View {
                     .foregroundColor(.black)
             }
             if tooBig {
-                Text("该清晰度过大（\(q.size ?? "超出阈值")），实况图只保留约 3 秒画面，源文件太大下载慢、转换不划算，建议选择更低清晰度。")
+                Text("该清晰度超过 1080p 或体积过大，不建议转实况图：实况图只保留约 3–5 秒画面，画质到 1080p 已足够，更高清晰度/更大体积下载慢、转换不划算。")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundColor(BrutalistColors.gray)
                     .fixedSize(horizontal: false, vertical: true)
@@ -356,12 +364,27 @@ struct WebResultView: View {
         .overlay(Rectangle().stroke(.black, lineWidth: 2))
     }
 
-    /// 是否体积过大、不建议转实况图
-    private func isTooBigForLivePhoto(_ q: VideoQuality) -> Bool {
-        guard let size = q.size else { return false }
-        let num = size.replacingOccurrences(of: "MB", with: "").trimmingCharacters(in: .whitespaces)
-        guard let mb = Double(num) else { return false }
-        return mb > livePhotoMaxMB
+    /// 是否不建议转实况图：清晰度超过 1080p（超高清/原画/4K/2K 等），或体积超过兜底阈值。
+    /// 依据：实况图仅保留约 3–5 秒画面，画质到 1080p 已足够，更高清晰度/更大体积都不划算。
+    private func shouldHideConvert(_ q: VideoQuality) -> Bool {
+        if isAbove1080p(q.label) { return true }
+        if let size = q.size {
+            let num = size.replacingOccurrences(of: "MB", with: "").trimmingCharacters(in: .whitespaces)
+            if let mb = Double(num), mb > livePhotoMaxMB { return true }
+        }
+        return false
+    }
+
+    /// 清晰度是否超过 1080p（超高清/原画/蓝光/4K/2K，或数字 >1080p）
+    private func isAbove1080p(_ label: String) -> Bool {
+        let l = label.lowercased()
+        if l.contains("超高清") || l.contains("原画") || l.contains("蓝光")
+            || l.contains("4k") || l.contains("2k") { return true }
+        if let pRange = l.range(of: "p") {
+            let digits = l[..<pRange.lowerBound].filter { $0.isNumber }
+            if let n = Int(digits), n > 1080 { return true }
+        }
+        return false
     }
 
     // MARK: - 保存逻辑
@@ -923,32 +946,30 @@ private struct ImageThumbnailView: View {
     }
 }
 
-// MARK: - 原比例封面（按图片自身宽高比完整展示，不裁剪）
+// MARK: - 视频封面缩略图（与图片列表同款尺寸，scaledToFit 保持原比例完整展示）
 
-/// 抖音视频封面：下载图片后按原宽高比 scaledToFit 完整展示（竖屏视频封面不再被裁成横屏）。
-private struct NaturalCoverView: View {
+/// 抖音视频封面：固定为图片列表同款尺寸（110x150），内部 scaledToFit 完整展示原比例（不裁剪），
+/// 比例不一致的空白处用浅灰填充。点击由外层加了播放角标 + 跳转播放抽屉。
+private struct VideoCoverThumb: View {
     let url: String
     let referer: String?
     @State private var image: UIImage?
     @State private var failed = false
 
     var body: some View {
-        Group {
+        ZStack {
+            Color.gray.opacity(0.12)
             if let img = image {
                 Image(uiImage: img)
                     .resizable()
                     .scaledToFit()
-                    .frame(maxWidth: .infinity)
             } else if failed {
                 MediaPlaceholder(isLoading: false)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 200)
             } else {
                 MediaPlaceholder(isLoading: true)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 200)
             }
         }
+        .frame(width: 110, height: 150)
         .clipped()
         .onAppear { load() }
     }
