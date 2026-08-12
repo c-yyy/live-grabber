@@ -22,30 +22,49 @@ final class VideoEditViewModel: ObservableObject {
 
     var player: AVPlayer?
     private var localURL: URL?
+    /// 记录来源：远程视频流式播放阶段不落盘，转实况图时才按需下载完整文件
+    private var currentSource: VideoEditSource?
 
     // MARK: - 加载
 
+    /// 远程视频**流式播放**：AVPlayer 直接加载远程直链（带 Referer），边下边播，缩短等待；
+    /// 本地视频直接加载。转实况图需要的完整文件在 confirm 时才下载。
     func load(source: VideoEditSource) async {
+        currentSource = source
+        // 重置上次状态（切换清晰度时会重复调用）
+        player?.pause()
+        player = nil
+        frames = []
+        duration = 0
+        localURL = nil
         do {
-            let url: URL
             switch source {
             case .remote(let remote, let referer, _):
+                guard let url = URL(string: remote) else { throw DownloadError.invalidURL }
                 var headers: [String: String] = [:]
                 if let referer = referer, !referer.isEmpty { headers["Referer"] = referer }
-                url = try await VideoDownloadService.shared.download(remote, headers: headers)
+                let options = headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers]
+                let asset = AVURLAsset(url: url, options: options)
+                // 先就绪播放器（流式，边下边播），时长与抽帧异步填充，不阻塞播放
+                player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+                state = .ready
+                let dur = (try? await asset.load(.duration)).map { CMTimeGetSeconds($0) } ?? 0
+                duration = dur
+                // 抽帧放后台线程，避免远程拉取阻塞主线程
+                Task.detached(priority: .userInitiated) { [weak self, asset, dur] in
+                    guard let self else { return }
+                    let f = self.generateFrames(asset: asset, count: 15, duration: dur)
+                    await MainActor.run { self.frames = f }
+                }
             case .local(let local):
-                url = local
+                localURL = local
+                let asset = AVURLAsset(url: local)
+                let cm = try await asset.load(.duration)
+                duration = CMTimeGetSeconds(cm)
+                player = AVPlayer(url: local)
+                frames = generateFrames(asset: asset, count: 15, duration: duration)
+                state = .ready
             }
-            localURL = url
-
-            let asset = AVURLAsset(url: url)
-            let cm = try await asset.load(.duration)
-            let seconds = CMTimeGetSeconds(cm)
-            duration = seconds
-
-            player = AVPlayer(url: url)
-            frames = extractFrames(asset: asset, count: 15)
-            state = .ready
         } catch {
             errorMessage = error.localizedDescription
             state = .error
@@ -54,8 +73,8 @@ final class VideoEditViewModel: ObservableObject {
 
     // MARK: - 抽帧（只读平铺展示）
 
-    /// 平铺抽帧，仅用于展示视频切片，不做封面选取。
-    private func extractFrames(asset: AVURLAsset, count: Int) -> [UIImage] {
+    /// 平铺抽帧，仅用于展示视频切片，不做封面选取。nonisolated 以便远程视频在后台线程抽帧。
+    nonisolated private func generateFrames(asset: AVURLAsset, count: Int, duration: TimeInterval) -> [UIImage] {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 240, height: 240)
@@ -63,8 +82,7 @@ final class VideoEditViewModel: ObservableObject {
         generator.requestedTimeToleranceAfter = .zero
 
         var result: [UIImage] = []
-        guard duration > 0 else { return result }
-        guard count > 1 else {
+        guard duration > 0, count > 1 else {
             if let cg = try? generator.copyCGImage(at: .zero, actualTime: nil) {
                 result.append(UIImage(cgImage: cg))
             }
@@ -85,11 +103,18 @@ final class VideoEditViewModel: ObservableObject {
     // MARK: - 确认
 
     /// 返回视频本地 URL；封面由转换器按 Live Photo 限制自动选取（中间帧），无需用户选帧。
+    /// 远程视频流式播放阶段并未落盘，这里才把完整文件下载到本地（转实况图属用户主动操作，等待可接受）。
     func confirm() async -> (URL, URL?)? {
-        guard let localURL = localURL else { return nil }
         state = .exporting
-        state = .ready
-        return (localURL, nil)
+        defer { state = .ready }
+        if let localURL = localURL { return (localURL, nil) }
+        guard let source = currentSource,
+              case .remote(let remote, let referer, _) = source else { return nil }
+        var headers: [String: String] = [:]
+        if let referer = referer, !referer.isEmpty { headers["Referer"] = referer }
+        guard let local = try? await VideoDownloadService.shared.download(remote, headers: headers) else { return nil }
+        localURL = local
+        return (local, nil)
     }
 }
 
