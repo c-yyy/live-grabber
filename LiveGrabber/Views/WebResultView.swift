@@ -117,6 +117,21 @@ struct WebResultView: View {
             Text("解析结果")
                 .font(.system(size: 18, weight: .black))
                 .foregroundColor(.black)
+            // 来源平台标签（小红书/抖音/B站等）
+            if platform != .unknown {
+                HStack(spacing: 4) {
+                    Image(systemName: platform.glyph)
+                        .font(.system(size: 10, weight: .black))
+                    Text(platform.shortName)
+                        .font(.system(size: 11, weight: .black))
+                }
+                .foregroundColor(.black)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(platform.color)
+                .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                .padding(.leading, 8)
+            }
             Spacer()
         }
         .padding(.horizontal, 14)
