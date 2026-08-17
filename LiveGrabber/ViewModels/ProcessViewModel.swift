@@ -220,12 +220,9 @@ final class ProcessViewModel: ObservableObject {
         }
     }
 
-    /// 把转换好的 Live Photo 资源对写入相册、清理临时文件、记历史（含本地缩略图）、置成功
+    /// 把转换好的 Live Photo 资源对写入相册、清理临时文件、置成功
     private func finalizeLivePhoto(_ resources: LivePhotoResources, appState: AppState, title: String, platform: Platform = .unknown, author: String? = nil, link: String? = nil) async {
         do {
-            // 先用本地实况图静帧生成缩略图（必须在清理临时文件之前）
-            let cover = ThumbnailStore.thumbnailURL(fromImageAt: resources.imageURL)
-
             state = .saving
             failedStepIndex = ProcessState.saving.stepIndex
             progress = 0
@@ -233,8 +230,6 @@ final class ProcessViewModel: ObservableObject {
             progress = 1.0
 
             photoLibrary.cleanupLivePhotoFiles(resources: resources)
-
-            appState.addHistory(HistoryItem(platform: platform, title: title, author: author, coverURL: cover, link: link))
 
             state = .success
             Logger.info("Live Photo 保存完成")

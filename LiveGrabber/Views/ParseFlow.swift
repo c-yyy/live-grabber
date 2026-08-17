@@ -90,6 +90,8 @@ struct WebParseFlow: View {
 
     /// 媒体去重签名，避免连续多条相同回传重复切换页面
     @State private var lastMediaSig: String?
+    /// 已写入历史的解析轮次（避免同一轮多次回传重复记历史）
+    @State private var historyLoggedAttempt: UUID?
 
     /// 根据入口链接识别平台（如 bilibili），用于结果页做平台相关展示
     private var detectedPlatform: Platform {
@@ -122,6 +124,18 @@ struct WebParseFlow: View {
                     lastMediaSig = sig
                     flow.mediaResult = MediaResult(images: images, videos: videos, referer: referer, platform: detectedPlatform)
                     flow.phase = .result
+
+                    // 解析成功即写入历史（每轮解析只记一次）：平台 / 链接 / 时间
+                    if historyLoggedAttempt != flow.attemptId {
+                        historyLoggedAttempt = flow.attemptId
+                        let rawLink = (prefillLink ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        appState.addHistory(HistoryItem(
+                            platform: detectedPlatform,
+                            title: detectedPlatform.shortName,
+                            link: rawLink.isEmpty ? nil : rawLink,
+                            createdAt: Date()
+                        ))
+                    }
                 },
                 onImport: { showImportSheet = true },
                 onClose: { dismissFlow() },

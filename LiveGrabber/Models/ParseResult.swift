@@ -20,8 +20,11 @@ enum Platform: String, Codable, CaseIterable, Identifiable {
     case douyin = "douyin"
     case kuaishou = "kuaishou"
     case bilibili = "bilibili"
+    case weibo = "weibo"
+    case zhihu = "zhihu"
     case instagram = "instagram"
     case tiktok = "tiktok"
+    case facebook = "facebook"
     case youtube = "youtube"
     case x = "x"
     case unknown = "unknown"
@@ -31,9 +34,9 @@ enum Platform: String, Codable, CaseIterable, Identifiable {
     /// 该平台由哪个后端节点服务（用于多后端路由）
     var backendRegion: BackendRegion {
         switch self {
-        case .xiaohongshu, .douyin, .kuaishou, .bilibili:
+        case .xiaohongshu, .douyin, .kuaishou, .bilibili, .weibo, .zhihu:
             return .domestic
-        case .instagram, .tiktok, .youtube, .x:
+        case .instagram, .tiktok, .youtube, .x, .facebook:
             return .overseas
         case .unknown:
             return .domestic

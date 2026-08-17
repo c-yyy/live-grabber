@@ -302,9 +302,7 @@ struct HistoryRow: View {
                 .clipped()
                 .overlay(Rectangle().stroke(.black, lineWidth: 2))
             } else {
-                Image(systemName: item.platform.glyph)
-                    .font(.system(size: 12, weight: .black))
-                    .foregroundColor(.black)
+                PlatformIcon(platform: item.platform, size: 24)
                     .frame(width: 28, height: 28)
                     .background(item.platform.color)
                     .overlay(Rectangle().stroke(.black, lineWidth: 2))

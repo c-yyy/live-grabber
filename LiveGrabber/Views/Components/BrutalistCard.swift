@@ -94,9 +94,7 @@ struct PlatformChip: View {
                     .frame(width: 44, height: 44)
                     .overlay(Rectangle().stroke(.black, lineWidth: 2))
 
-                Image(systemName: platform.glyph)
-                    .font(.system(size: 20, weight: .black))
-                    .foregroundColor(isDetected ? .white : .black)
+                PlatformIcon(platform: platform, size: 28)
             }
             .overlay(alignment: .topTrailing) {
                 if isDetected {
@@ -123,15 +121,34 @@ struct PlatformChip: View {
 // MARK: - Platform 展示扩展
 
 extension Platform {
-    /// 平台图标（真实存在的 SF Symbol）
+    /// 平台图标资源名（矢量 SVG，置于 Assets.xcassets）。无对应图标的平台返回 nil，调用方回退到 SF Symbol。
+    var iconAssetName: String? {
+        switch self {
+        case .xiaohongshu: return "platform_xiaohongshu"
+        case .douyin:      return "platform_douyin"
+        case .kuaishou:    return "platform_kuaishou"
+        case .bilibili:    return "platform_bilibili"
+        case .weibo:       return "platform_weibo"
+        case .zhihu:       return "platform_zhihu"
+        case .instagram:   return "platform_instagram"
+        case .tiktok:      return "platform_tiktok"
+        case .facebook:    return "platform_facebook"
+        case .youtube, .x, .unknown: return nil
+        }
+    }
+
+    /// 平台图标（真实存在的 SF Symbol）——仅作无矢量图标时的回退
     var glyph: String {
         switch self {
         case .xiaohongshu: return "book.fill"
         case .douyin:      return "music.note"
         case .kuaishou:    return "play.rectangle.fill"
         case .bilibili:    return "tv.fill"
+        case .weibo:       return "waveform"
+        case .zhihu:       return "character.book.closed"
         case .instagram:   return "instagram"
         case .tiktok:      return "music.note"
+        case .facebook:    return "f.square"
         case .youtube:     return "play.rectangle.fill"
         case .x:           return "xmark"
         case .unknown:     return "link"
@@ -145,8 +162,11 @@ extension Platform {
         case .douyin:      return BrutalistColors.blue
         case .kuaishou:    return BrutalistColors.purple
         case .bilibili:    return BrutalistColors.blue
+        case .weibo:       return BrutalistColors.red
+        case .zhihu:       return BrutalistColors.blue
         case .instagram:   return BrutalistColors.purple
         case .tiktok:      return BrutalistColors.blue
+        case .facebook:    return BrutalistColors.blue
         case .youtube:     return BrutalistColors.red
         case .x:           return BrutalistColors.black
         case .unknown:     return BrutalistColors.gray
@@ -160,11 +180,37 @@ extension Platform {
         case .douyin:      return "抖音"
         case .kuaishou:    return "快手"
         case .bilibili:    return "B站"
+        case .weibo:       return "微博"
+        case .zhihu:       return "知乎"
         case .instagram:   return "INS"
         case .tiktok:      return "TikTok"
+        case .facebook:    return "Facebook"
         case .youtube:     return "油管"
         case .x:           return "X"
         case .unknown:     return "未知"
+        }
+    }
+}
+
+/// 平台图标：优先使用提供的矢量 SVG 图标，缺失时回退到 SF Symbol。
+struct PlatformIcon: View {
+    let platform: Platform
+    var size: CGFloat = 24
+    var monochrome: Bool = false
+
+    var body: some View {
+        if let asset = platform.iconAssetName {
+            Image(asset)
+                .resizable()
+                .renderingMode(monochrome ? .template : .original)
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: size, height: size)
+                .foregroundColor(monochrome ? .black : nil)
+        } else {
+            Image(systemName: platform.glyph)
+                .font(.system(size: size * 0.82, weight: .black))
+                .foregroundColor(.black)
         }
     }
 }

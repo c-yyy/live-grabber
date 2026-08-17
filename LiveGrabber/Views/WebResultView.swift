@@ -120,8 +120,7 @@ struct WebResultView: View {
             // 来源平台标签（小红书/抖音/B站等）
             if platform != .unknown {
                 HStack(spacing: 4) {
-                    Image(systemName: platform.glyph)
-                        .font(.system(size: 10, weight: .black))
+                    PlatformIcon(platform: platform, size: 14)
                     Text(platform.shortName)
                         .font(.system(size: 11, weight: .black))
                 }
@@ -434,7 +433,6 @@ struct WebResultView: View {
             try await PhotoLibraryService.shared.saveImage(url: localURL)
             let thumb = ThumbnailStore.thumbnailURL(fromImageAt: localURL)
             await MainActor.run {
-                appState.addHistory(HistoryItem(platform: .unknown, title: "图片", author: nil, coverURL: thumb))
                 statusMessage = "已保存 1 张图片"
             }
         } catch {
@@ -471,7 +469,6 @@ struct WebResultView: View {
         }
         saveImageProgress = 1
         await MainActor.run {
-            appState.addHistory(HistoryItem(platform: .unknown, title: "图片 ×\(ok)", author: nil, coverURL: firstThumb))
             statusMessage = "共保存 \(ok) 张图片"
         }
         saving = false

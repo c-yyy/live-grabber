@@ -19,6 +19,12 @@ struct URLMatcher {
             // B站
             "https?://(?:www\\.)?bilibili\\.com/[A-Za-z0-9/_?=&%-]+",
             "https?://(?:www\\.)?b23\\.tv/[A-Za-z0-9/_?=&%-]+",
+            // 微博
+            "https?://(?:www\\.)?(?:weibo\\.com|weibo\\.cn|t\\.cn)/[A-Za-z0-9/_?=&%-]+",
+            // 知乎
+            "https?://(?:www\\.)?zhihu\\.com/[A-Za-z0-9/_?=&%-]+",
+            // Facebook
+            "https?://(?:www\\.)?facebook\\.com/[A-Za-z0-9/_?=&%-]+",
             // TikTok
             "https?://(?:vt\\.)?tiktok\\.com/[A-Za-z0-9/]+",
             "https?://(?:www\\.)?tiktok\\.com/[A-Za-z0-9/_?=&%-]+",
@@ -55,6 +61,12 @@ struct URLMatcher {
         }
         if u.contains("bilibili.com") || u.contains("b23.tv") || u.contains("bili.tv") {
             return .bilibili
+        }
+        if u.contains("weibo.com") || u.contains("weibo.cn") || u.contains("t.cn") {
+            return .weibo
+        }
+        if u.contains("zhihu.com") {
+            return .zhihu
         }
         if u.contains("instagram.com") {
             return .instagram
