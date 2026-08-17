@@ -19,9 +19,10 @@
 "settings.version" = "Version";
 "settings.platform" = "Platform";
 "settings.tech" = "Tech";
-"settings.about.desc" = "Live Grabber downloads videos without watermark and converts them to Live Photos. Conversion runs on your iPhone; link parsing uses the built-in web flow.";
+"settings.about.desc" = "Live Grabber converts videos to iPhone Live Photos. Conversion runs on your iPhone; link parsing uses the built-in web flow.";
 "settings.about.platforms" = "Supports Douyin, Kuaishou, Xiaohongshu, Bilibili and other major platforms (subject to the parsing service).";
 "settings.about.free" = "Free · Unlimited · No login required";
+"settings.about.disclaimer" = "Users should comply with platform terms of service and copyright laws — only convert content you have the right to use.";
 
 "settings.about.author" = "About the Author";
 "settings.author" = "Author";
@@ -38,6 +39,10 @@
 "settings.privacy.desc" = "What we collect & your rights";
 "settings.privacy.accepted" = "Agreed";
 
+"settings.copyright" = "Copyright Notice";
+"settings.copyright.view" = "View Copyright Notice";
+"settings.copyright.desc" = "Usage notes & copyright";
+
 "settings.email.copied" = "Feedback email copied";
 "settings.ok" = "OK";
 
@@ -46,6 +51,11 @@
 "privacy.accept" = "I Have Read and Agree";
 "privacy.close" = "Close";
 "privacy.intro" = "We respect your privacy. Below is how we collect, use and protect your information under the Personal Information Protection Law.";
+
+"copyright.title" = "Copyright Notice";
+"copyright.updated" = "Last updated: ";
+"copyright.close" = "Close";
+"copyright.intro" = "Please read the following copyright notice and usage terms carefully. By using this app, you acknowledge and agree to the following terms.";
 
 "donation.title" = "Support the Author";
 "donation.coffee" = "If this tool helped you, buy the author a coffee ☕️";

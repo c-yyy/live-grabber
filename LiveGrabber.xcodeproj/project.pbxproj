@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		1FB9B35242A0AB0096433B50 /* CopyrightDisclaimer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 924A0FE17B665F17E8A21D50 /* CopyrightDisclaimer.swift */; };
 		20EE0B8C44C1FDB5ACE67D5D /* ParseFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC5318D2403497BDFD08515F /* ParseFlow.swift */; };
 		2E6B4AEC7F0B2F6A3381C053 /* BrutalistStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B645F983E7A40525FC36EA65 /* BrutalistStyle.swift */; };
 		2F99C30BA62A6E3E14BB5329 /* HomeViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF4FE36362560E68A7DC6C57 /* HomeViewModel.swift */; };
@@ -61,6 +62,7 @@
 		7B747196498DB2F4D5ABA534 /* VideoDownloadService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoDownloadService.swift; sourceTree = "<group>"; };
 		7B99BF0DBDF144843AE7B6F1 /* BrutalistButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrutalistButton.swift; sourceTree = "<group>"; };
 		83912F88DBF5551846FF7F07 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		924A0FE17B665F17E8A21D50 /* CopyrightDisclaimer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopyrightDisclaimer.swift; sourceTree = "<group>"; };
 		9AED810EEE675BF6137B41BF /* VideoEdit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoEdit.swift; sourceTree = "<group>"; };
 		A52668FB40E51FADF960226A /* BrutalistProgress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrutalistProgress.swift; sourceTree = "<group>"; };
 		AC57E276ED1635392373279A /* WebResultView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebResultView.swift; sourceTree = "<group>"; };
@@ -110,6 +112,7 @@
 			isa = PBXGroup;
 			children = (
 				59BC5B1C64870D9B10795C90 /* AnalyticsService.swift */,
+				924A0FE17B665F17E8A21D50 /* CopyrightDisclaimer.swift */,
 				05243312A210633D5B60A96A /* LinkParserService.swift */,
 				5B78CC49FA1C5C7A7403329E /* LivePhotoConverter.swift */,
 				38988D3C93AA49DBB7D40CB2 /* PhotoLibraryService.swift */,
@@ -282,6 +285,7 @@
 				3C8AA116DB3FE6451572DA73 /* BrutalistInput.swift in Sources */,
 				57AAB3E64F5847129290E08D /* BrutalistProgress.swift in Sources */,
 				2E6B4AEC7F0B2F6A3381C053 /* BrutalistStyle.swift in Sources */,
+				1FB9B35242A0AB0096433B50 /* CopyrightDisclaimer.swift in Sources */,
 				A647E2774D52D1A2655A9C50 /* DesignTokens.swift in Sources */,
 				34D02069ADFB9C28326FF4BD /* HistoryItem.swift in Sources */,
 				969E284378003D56958C414F /* HomeView.swift in Sources */,

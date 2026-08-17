@@ -20,6 +20,7 @@ struct SettingsView: View {
     @State private var showDonation = false
     @State private var showWeChatQR = false
     @State private var showPrivacy = false
+    @State private var showCopyright = false
     @State private var showEmailCopied = false
 
     var body: some View {
@@ -371,6 +372,36 @@ struct SettingsView: View {
                             .padding(14)
                             .background(.white)
                             .overlay(Rectangle().stroke(.black, lineWidth: 2))
+
+                            // 版权声明
+                            VStack(alignment: .leading, spacing: 0) {
+                                Button(action: { showCopyright = true }) {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "doc.richtext.fill")
+                                            .font(.system(size: 16, weight: .black))
+                                            .foregroundColor(.black)
+                                            .frame(width: 34, height: 34)
+                                            .background(BrutalistColors.pink.opacity(0.35))
+                                            .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(tr("settings.copyright.view"))
+                                                .font(.system(size: 11))
+                                                .foregroundColor(BrutalistColors.gray)
+                                            Text(tr("settings.copyright.desc"))
+                                                .font(.system(size: 13, weight: .black))
+                                                .foregroundColor(.black)
+                                        }
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 14, weight: .black))
+                                            .foregroundColor(.black)
+                                    }
+                                }
+                                .padding(.vertical, 10)
+                            }
+                            .padding(14)
+                            .background(.white)
+                            .overlay(Rectangle().stroke(.black, lineWidth: 2))
                         }
                         .background(.white)
                         .overlay(Rectangle().stroke(.black, lineWidth: 3))
@@ -403,6 +434,9 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showPrivacy) {
                 PrivacyPolicySheet()
+            }
+            .sheet(isPresented: $showCopyright) {
+                CopyrightDisclaimerSheet()
             }
             .alert(tr("settings.email.copied"), isPresented: $showEmailCopied) {
                 Button(tr("settings.ok"), role: .cancel) {}
@@ -747,5 +781,85 @@ struct PrivacyPolicySheet: View {
         }
         .background(BrutalistColors.offWhite.ignoresSafeArea())
         .interactiveDismissDisabled(forced)
+    }
+}
+
+// MARK: - 版权声明弹窗
+// 设置页"查看版权声明"入口（可正常关闭）。
+struct CopyrightDisclaimerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("appLanguage") private var appLanguage = "zh-Hans"
+
+    private var items: [CopyrightItem] { CopyrightDisclaimer.items(language: appLanguage) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button(action: dismiss.callAsFunction) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .black))
+                        .foregroundColor(.black)
+                        .frame(width: 34, height: 34)
+                        .background(.white)
+                        .overlay(Rectangle().stroke(.black, lineWidth: 2))
+                }
+                Spacer()
+                Text(tr("copyright.title"))
+                    .font(.system(size: 16, weight: .black))
+                    .foregroundColor(.black)
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(BrutalistColors.pink)
+            Divider().background(Color.black)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(tr("copyright.intro"))
+                        .font(.system(size: 12))
+                        .foregroundColor(BrutalistColors.gray)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(tr("copyright.updated"))
+                            .font(.system(size: 11, weight: .black))
+                            .foregroundColor(.black)
+                        Text(CopyrightDisclaimer.lastUpdated)
+                            .font(.system(size: 11))
+                            .foregroundColor(BrutalistColors.gray)
+                    }
+
+                    ForEach(items, id: \.title) { item in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(item.title)
+                                .font(.system(size: 13, weight: .black))
+                                .foregroundColor(.black)
+                                .fixedSize(horizontal: false, vertical: true)
+                            ForEach(item.paragraphs, id: \.self) { p in
+                                Text(p)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(BrutalistColors.gray)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 20)
+                }
+                .padding(20)
+            }
+
+            Button(action: dismiss.callAsFunction) {
+                Text(tr("copyright.close"))
+                    .font(.system(size: 15, weight: .black))
+                    .foregroundColor(.black)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(BrutalistColors.pink)
+                    .overlay(Rectangle().stroke(.black, lineWidth: 2))
+            }
+        }
+        .background(BrutalistColors.offWhite.ignoresSafeArea())
+        .interactiveDismissDisabled(false)
     }
 }
