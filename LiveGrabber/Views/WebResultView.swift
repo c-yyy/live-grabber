@@ -117,20 +117,6 @@ struct WebResultView: View {
             Text("解析结果")
                 .font(.system(size: 18, weight: .black))
                 .foregroundColor(.black)
-            // 来源平台标签（小红书/抖音/B站等）
-            if platform != .unknown {
-                HStack(spacing: 4) {
-                    PlatformIcon(platform: platform, size: 14)
-                    Text(platform.shortName)
-                        .font(.system(size: 11, weight: .black))
-                }
-                .foregroundColor(.black)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(platform.color)
-                .overlay(Rectangle().stroke(.black, lineWidth: 2))
-                .padding(.leading, 8)
-            }
             Spacer()
         }
         .padding(.horizontal, 14)
@@ -147,6 +133,9 @@ struct WebResultView: View {
                     .font(.system(size: 14, weight: .black))
                     .foregroundColor(.black)
                 Spacer()
+                if platform != .unknown {
+                    PlatformIcon(platform: platform, size: 18)
+                }
                 if !saving {
                     Button(action: { Task { await saveAllImages() } }) {
                         Text("全部保存")
@@ -185,10 +174,15 @@ struct WebResultView: View {
 
     private var videoSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("视频 (\(videos.count))")
-                .font(.system(size: 14, weight: .black))
-                .foregroundColor(.black)
-                .padding(.horizontal, 16)
+            HStack(spacing: 6) {
+                if platform != .unknown {
+                    PlatformIcon(platform: platform, size: 18)
+                }
+                Text("视频 (\(videos.count))")
+                    .font(.system(size: 14, weight: .black))
+                    .foregroundColor(.black)
+            }
+            .padding(.horizontal, 16)
 
             VStack(spacing: 10) {
                 ForEach(Array(videos.enumerated()), id: \.element.id) { idx, video in

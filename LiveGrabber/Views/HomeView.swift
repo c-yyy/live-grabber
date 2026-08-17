@@ -304,8 +304,6 @@ struct HistoryRow: View {
             } else {
                 PlatformIcon(platform: item.platform, size: 24)
                     .frame(width: 28, height: 28)
-                    .background(item.platform.color)
-                    .overlay(Rectangle().stroke(.black, lineWidth: 2))
             }
 
             // 主内容：有链接时可点击重新查看
@@ -344,13 +342,12 @@ struct HistoryRow: View {
             HStack(spacing: 6) {
                 if let link = item.link, !link.isEmpty {
                     Button(action: copyLink) {
-                        Text(copied ? "已复制" : "复制")
-                            .font(.system(size: 10, weight: .black))
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 12, weight: .black))
                             .foregroundColor(.black)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background(copied ? BrutalistColors.green : .white)
-                            .overlay(Rectangle().stroke(.black, lineWidth: 1.5))
                     }
                 }
                 Button(action: { appState.removeHistory(item.id) }) {
@@ -360,7 +357,6 @@ struct HistoryRow: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(.white)
-                        .overlay(Rectangle().stroke(.black, lineWidth: 1.5))
                 }
             }
         }
