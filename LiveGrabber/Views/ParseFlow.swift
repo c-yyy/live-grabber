@@ -170,7 +170,7 @@ struct WebParseFlow: View {
         .fullScreenCover(isPresented: $flow.showProcess) {
             if let remote = flow.selectedVideoURL {
                 ProcessView(
-                    link: nil,
+                    link: prefillLink,
                     localVideoURL: nil,
                     remoteVideoURL: remote,
                     remoteReferer: flow.selectedVideoReferer,

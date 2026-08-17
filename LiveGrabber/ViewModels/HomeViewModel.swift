@@ -79,6 +79,12 @@ final class HomeViewModel: ObservableObject {
         showWebView = true
     }
 
+    /// 从「最近记录」点击某条带链接的记录：把链接回填并重新解析查看
+    func reparse(_ link: String) {
+        linkText = link
+        openWebView()
+    }
+
     /// 处理选中的本地视频：先进入编辑（截取 + 选封面），再转 Live Photo
     func handlePickedVideo(_ url: URL) {
         showPhotoPicker = false

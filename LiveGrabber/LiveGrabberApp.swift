@@ -62,6 +62,18 @@ final class AppState: ObservableObject {
         saveHistory()
     }
 
+    /// 删除单条记录
+    func removeHistory(_ id: UUID) {
+        historyItems.removeAll { $0.id == id }
+        saveHistory()
+    }
+
+    /// 一键清空所有记录
+    func clearHistory() {
+        historyItems.removeAll()
+        saveHistory()
+    }
+
     private func saveHistory() {
         let data = historyItems.map { $0.toDictionary() }
         UserDefaults.standard.set(data, forKey: "history_items")

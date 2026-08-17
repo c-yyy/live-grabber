@@ -7,6 +7,8 @@ struct HistoryItem: Identifiable, Codable {
     let title: String
     let author: String?
     let coverURL: String?
+    /// 来源分享链接（用户粘贴的原始链接）。图片保存/本地直转等无明确来源链接时可为 nil。
+    let link: String?
     let createdAt: Date
 
     init(
@@ -15,6 +17,7 @@ struct HistoryItem: Identifiable, Codable {
         title: String,
         author: String? = nil,
         coverURL: String? = nil,
+        link: String? = nil,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -22,6 +25,7 @@ struct HistoryItem: Identifiable, Codable {
         self.title = title
         self.author = author
         self.coverURL = coverURL
+        self.link = link
         self.createdAt = createdAt
     }
 
@@ -49,6 +53,7 @@ struct HistoryItem: Identifiable, Codable {
             "title": title,
             "author": author ?? "",
             "coverURL": coverURL ?? "",
+            "link": link ?? "",
             "createdAt": createdAt.timeIntervalSince1970
         ]
     }
@@ -65,12 +70,14 @@ struct HistoryItem: Identifiable, Codable {
 
         let author = dict["author"] as? String
         let cover = dict["coverURL"] as? String
+        let link = dict["link"] as? String
         return HistoryItem(
             id: id,
             platform: platform,
             title: title,
             author: (author?.isEmpty ?? true) ? nil : author,
             coverURL: (cover?.isEmpty ?? true) ? nil : cover,
+            link: (link?.isEmpty ?? true) ? nil : link,
             createdAt: Date(timeIntervalSince1970: createdAtInterval)
         )
     }

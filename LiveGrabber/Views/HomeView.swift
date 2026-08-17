@@ -5,6 +5,7 @@ struct HomeView: View {
     @EnvironmentObject var appState: AppState
     @StateObject private var viewModel = HomeViewModel()
     @State private var showSettings = false
+    @State private var showClearConfirm = false
 
     var body: some View {
         NavigationStack {
@@ -210,14 +211,28 @@ struct HomeView: View {
 
     private var historySection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("最近记录")
-                .font(.system(size: 10, weight: .black))
-                .foregroundColor(.white)
-                .tracking(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 6)
-                .background(.black)
+            HStack(spacing: 8) {
+                Text("最近记录")
+                    .font(.system(size: 10, weight: .black))
+                    .foregroundColor(.white)
+                    .tracking(1)
+                Spacer()
+                if !appState.historyItems.isEmpty {
+                    Button(action: { showClearConfirm = true }) {
+                        Text("清除记录")
+                            .font(.system(size: 10, weight: .black))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(BrutalistColors.pink)
+                            .overlay(Rectangle().stroke(.black, lineWidth: 1.5))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 6)
+            .background(.black)
 
             if appState.historyItems.isEmpty {
                 Text("暂无记录")
@@ -229,7 +244,9 @@ struct HomeView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(appState.historyItems.prefix(10)) { item in
-                            HistoryRow(item: item)
+                            HistoryRow(item: item) { link in
+                                viewModel.reparse(link)
+                            }
                         }
                     }
                 }
@@ -243,6 +260,12 @@ struct HomeView: View {
         .padding(.bottom, 4)
         .padding(.horizontal, 20)
         .padding(.bottom, 20)
+        .alert("清除全部记录", isPresented: $showClearConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("清除", role: .destructive) { appState.clearHistory() }
+        } message: {
+            Text("将删除全部最近记录，此操作不可撤销。")
+        }
     }
 }
 
@@ -250,6 +273,9 @@ struct HomeView: View {
 
 struct HistoryRow: View {
     let item: HistoryItem
+    let onReView: (String) -> Void
+    @EnvironmentObject var appState: AppState
+    @State private var copied = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -284,30 +310,74 @@ struct HistoryRow: View {
                     .overlay(Rectangle().stroke(.black, lineWidth: 2))
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(.black)
-                    .lineLimit(1)
-                if let author = item.author {
-                    Text("@\(author)")
-                        .font(.system(size: 10))
-                        .foregroundColor(BrutalistColors.lightGray)
+            // 主内容：有链接时可点击重新查看
+            Button(action: {
+                if let link = item.link, !link.isEmpty { onReView(link) }
+            }) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.black)
+                        .lineLimit(1)
+                    if let link = item.link, !link.isEmpty {
+                        Text(link)
+                            .font(.system(size: 9))
+                            .foregroundColor(BrutalistColors.lightGray)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    HStack(spacing: 6) {
+                        if let author = item.author {
+                            Text("@\(author)")
+                                .font(.system(size: 10))
+                                .foregroundColor(BrutalistColors.lightGray)
+                        }
+                        Text(item.timeAgo)
+                            .font(.system(size: 10))
+                            .foregroundColor(BrutalistColors.lightGray)
+                    }
                 }
-                Text(item.timeAgo)
-                    .font(.system(size: 10))
-                    .foregroundColor(BrutalistColors.lightGray)
             }
+            .buttonStyle(.plain)
+            .disabled(item.link?.isEmpty ?? true)
 
             Spacer()
 
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 14))
-                .foregroundColor(BrutalistColors.green)
+            HStack(spacing: 6) {
+                if let link = item.link, !link.isEmpty {
+                    Button(action: copyLink) {
+                        Text(copied ? "已复制" : "复制")
+                            .font(.system(size: 10, weight: .black))
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(copied ? BrutalistColors.green : .white)
+                            .overlay(Rectangle().stroke(.black, lineWidth: 1.5))
+                    }
+                }
+                Button(action: { appState.removeHistory(item.id) }) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12, weight: .black))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.white)
+                        .overlay(Rectangle().stroke(.black, lineWidth: 1.5))
+                }
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.white)
         .overlay(Rectangle().stroke(.black, lineWidth: 1))
+    }
+
+    private func copyLink() {
+        guard let link = item.link, !link.isEmpty else { return }
+        UIPasteboard.general.string = link
+        copied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            copied = false
+        }
     }
 }

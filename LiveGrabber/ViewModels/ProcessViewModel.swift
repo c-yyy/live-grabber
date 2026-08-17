@@ -76,7 +76,7 @@ final class ProcessViewModel: ObservableObject {
 
     /// 网页解析自动捕获的远程视频直链：下载 → 转 Live Photo → 保存（跳过解析/预览）。
     /// 网页路径只给到视频直链，故走「抽中间帧」合成实况图。
-    func beginRemoteVideo(urlString: String, referer: String?, appState: AppState) async {
+    func beginRemoteVideo(urlString: String, referer: String?, appState: AppState, link: String? = nil) async {
         var headers: [String: String] = [:]
         if let referer = referer, !referer.isEmpty {
             headers["Referer"] = referer
@@ -87,7 +87,7 @@ final class ProcessViewModel: ObservableObject {
             progress = 0
             let localURL = try await VideoDownloadService.shared.download(urlString, headers: headers)
             progress = 1.0
-            await convertAndSave(videoURL: localURL, appState: appState, title: "视频", platform: .unknown, author: nil, coverImageURL: coverImageURL)
+            await convertAndSave(videoURL: localURL, appState: appState, title: "视频", platform: .unknown, author: nil, coverImageURL: coverImageURL, link: link)
         } catch let error as DownloadError {
             handleFailure(message: error.errorDescription ?? "下载失败", step: .downloading)
         } catch let error as ConverterError {
@@ -100,7 +100,7 @@ final class ProcessViewModel: ObservableObject {
     }
 
     /// 预览确认后：下载 → 转 Live Photo → 保存相册
-    func startConvert(appState: AppState) async {
+    func startConvert(appState: AppState, link: String? = nil) async {
         guard let result = parsedResult else { return }
 
         do {
@@ -170,7 +170,8 @@ final class ProcessViewModel: ObservableObject {
                 appState: appState,
                 title: result.title.isEmpty ? "视频" : result.title,
                 platform: result.platform,
-                author: result.author
+                author: result.author,
+                link: link
             )
 
             state = .success
@@ -196,7 +197,7 @@ final class ProcessViewModel: ObservableObject {
 
     // MARK: - 本地直转
 
-    private func convertAndSave(videoURL: URL, appState: AppState, title: String, platform: Platform, author: String?, coverImageURL: URL? = nil) async {
+    private func convertAndSave(videoURL: URL, appState: AppState, title: String, platform: Platform, author: String?, coverImageURL: URL? = nil, link: String? = nil) async {
         do {
             state = .converting
             failedStepIndex = ProcessState.converting.stepIndex
@@ -208,7 +209,7 @@ final class ProcessViewModel: ObservableObject {
                     self?.progress = p
                 }
             }
-            await finalizeLivePhoto(resources, appState: appState, title: title)
+            await finalizeLivePhoto(resources, appState: appState, title: title, link: link)
             try? FileManager.default.removeItem(at: videoURL)
         } catch let error as ConverterError {
             handleFailure(message: error.errorDescription ?? "转换失败", step: .converting)
@@ -220,7 +221,7 @@ final class ProcessViewModel: ObservableObject {
     }
 
     /// 把转换好的 Live Photo 资源对写入相册、清理临时文件、记历史（含本地缩略图）、置成功
-    private func finalizeLivePhoto(_ resources: LivePhotoResources, appState: AppState, title: String, platform: Platform = .unknown, author: String? = nil) async {
+    private func finalizeLivePhoto(_ resources: LivePhotoResources, appState: AppState, title: String, platform: Platform = .unknown, author: String? = nil, link: String? = nil) async {
         do {
             // 先用本地实况图静帧生成缩略图（必须在清理临时文件之前）
             let cover = ThumbnailStore.thumbnailURL(fromImageAt: resources.imageURL)
@@ -233,7 +234,7 @@ final class ProcessViewModel: ObservableObject {
 
             photoLibrary.cleanupLivePhotoFiles(resources: resources)
 
-            appState.addHistory(HistoryItem(platform: platform, title: title, author: author, coverURL: cover))
+            appState.addHistory(HistoryItem(platform: platform, title: title, author: author, coverURL: cover, link: link))
 
             state = .success
             Logger.info("Live Photo 保存完成")

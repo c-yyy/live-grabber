@@ -58,7 +58,7 @@ struct ProcessView: View {
         .task {
             viewModel.coverImageURL = coverImageURL
             if let remote = remoteVideoURL, !remote.isEmpty {
-                await viewModel.beginRemoteVideo(urlString: remote, referer: remoteReferer, appState: appState)
+                await viewModel.beginRemoteVideo(urlString: remote, referer: remoteReferer, appState: appState, link: link)
             } else {
                 await viewModel.begin(link: link, localVideoURL: localVideoURL, appState: appState)
             }
@@ -208,7 +208,7 @@ struct ProcessView: View {
             if let result = viewModel.parsedResult,
                (!result.livePhotos.isEmpty || result.videoURL?.isEmpty == false) {
                 BrutalistButton(title: "转为实况图", backgroundColor: BrutalistColors.green) {
-                    Task { await viewModel.startConvert(appState: appState) }
+                    Task { await viewModel.startConvert(appState: appState, link: link) }
                 }
                 .padding(.horizontal, 20)
             } else {
