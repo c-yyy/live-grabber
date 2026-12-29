@@ -75,7 +75,17 @@ final class HomeViewModel: ObservableObject {
     /// 打开「网页解析」全屏流程（推荐路径）
     func openWebView() {
         let trimmed = linkText.trimmingCharacters(in: .whitespacesAndNewlines)
-        prefillLink = trimmed.isEmpty ? nil : trimmed
+        guard !trimmed.isEmpty else {
+            showError("请先粘贴分享链接")
+            return
+        }
+        // 防止把解析站自己的网址（或其他非内容链接）喂进解析流程：
+        // 解析站拿到自己的网址必然解析不出媒体，表现为「解析失败」且无任何提示。
+        if trimmed.lowercased().contains("kukutool") {
+            showError("这是解析工具的网址，请粘贴小红书 / 抖音 / B站等内容分享链接")
+            return
+        }
+        prefillLink = trimmed
         showWebView = true
     }
 

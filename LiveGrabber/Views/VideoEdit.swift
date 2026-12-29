@@ -24,6 +24,36 @@ final class VideoEditViewModel: ObservableObject {
     private var localURL: URL?
     /// 记录来源：远程视频流式播放阶段不落盘，转实况图时才按需下载完整文件
     private var currentSource: VideoEditSource?
+    /// 循环播放观察者（播完自动回到开头继续播放）
+    private var loopObserver: NSObjectProtocol?
+
+    /// 开启循环播放：播到结尾不停止，自动 seek 回 0 继续。
+    /// 预览场景下用户不用反复点播放；切换清晰度 / 重新加载时会先移除旧观察者。
+    private func enableLoop(for player: AVPlayer) {
+        disableLoop()
+        player.actionAtItemEnd = .none
+        loopObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: nil,
+            queue: .main
+        ) { [weak player] _ in
+            guard let player else { return }
+            player.seek(to: .zero) { _ in
+                if player.rate == 0 { player.play() }
+            }
+        }
+    }
+
+    private func disableLoop() {
+        if let obs = loopObserver {
+            NotificationCenter.default.removeObserver(obs)
+            loopObserver = nil
+        }
+    }
+
+    deinit {
+        if let obs = loopObserver { NotificationCenter.default.removeObserver(obs) }
+    }
 
     // MARK: - 加载
 
@@ -32,6 +62,7 @@ final class VideoEditViewModel: ObservableObject {
     func load(source: VideoEditSource) async {
         currentSource = source
         // 重置上次状态（切换清晰度时会重复调用）
+        disableLoop()
         player?.pause()
         player = nil
         frames = []
@@ -46,7 +77,9 @@ final class VideoEditViewModel: ObservableObject {
                 let options = headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers]
                 let asset = AVURLAsset(url: url, options: options)
                 // 先就绪播放器（流式，边下边播），时长与抽帧异步填充，不阻塞播放
-                player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+                let p = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+                enableLoop(for: p)
+                player = p
                 state = .ready
                 let dur = (try? await asset.load(.duration)).map { CMTimeGetSeconds($0) } ?? 0
                 duration = dur
@@ -61,7 +94,9 @@ final class VideoEditViewModel: ObservableObject {
                 let asset = AVURLAsset(url: local)
                 let cm = try await asset.load(.duration)
                 duration = CMTimeGetSeconds(cm)
-                player = AVPlayer(url: local)
+                let p = AVPlayer(url: local)
+                enableLoop(for: p)
+                player = p
                 frames = generateFrames(asset: asset, count: 15, duration: duration)
                 state = .ready
             }
