@@ -27,9 +27,9 @@
 
     <!-- 版本 -->
 	<key>CFBundleShortVersionString</key>
-	<string>1.2.0</string>
+	<string>1.2.2</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 
     <!-- 最低系统版本 -->
     <key>MinimumOSVersion</key>
